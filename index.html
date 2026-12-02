@@ -539,6 +539,7 @@
       reconnectTimer: null,
       isConnectedToPeer: false,
       outboxQueue: [],
+      seenMessageIds: new Set(),
       outgoingTransfers: new Map(),
       incomingTransfers: new Map()
     };
@@ -1454,6 +1455,7 @@
       }
 
       state.currentRoomCode = validCode;
+      state.seenMessageIds.clear();
       dom.lobbyView.classList.add('hidden');
       dom.chatView.classList.remove('hidden');
       dom.activeRoomTitle.textContent = `Room ${validCode}`;
@@ -1478,6 +1480,7 @@
 
       const timelineItems = [];
       for (const m of roomRec.messages) {
+        if (m && m.id) state.seenMessageIds.add(m.id);
         timelineItems.push({
           kind: 'text',
           ts: Number(m.ts) || 0,
@@ -1559,6 +1562,7 @@
       cleanupPeerOnly();
       state.currentRoomCode = '';
       state.outboxQueue = [];
+      state.seenMessageIds.clear();
       state.outgoingTransfers.clear();
       state.incomingTransfers.clear();
 
@@ -1661,7 +1665,6 @@
 
       if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
         publishToRoomMqtt(payloadObj);
-        return;
       }
 
       if (state.currentRoomCode) {
@@ -2339,7 +2342,6 @@
           if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
             await publishToRoomMqtt(chunkMsg);
             sentToAtLeastOne = true;
-            await new Promise((r) => setTimeout(r, 15));
           } else {
             const relayPacket = JSON.stringify({
               type: 'pulsechat-room-msg',
@@ -2365,7 +2367,7 @@
         const pct = file.size > 0 ? (sentBytes / file.size) * 100 : 100;
         transferState.ui.setProgress(pct, speedStr, 'Sending...');
 
-        if (chunkIndex % 6 === 5) {
+        if (chunkIndex % 16 === 15) {
           await new Promise((r) => setTimeout(r, 0));
         }
       }
@@ -2405,6 +2407,13 @@
         const senderNick = payload.senderNick || 'Peer';
         const time = payload.time || formatTimeNow();
         const msgId = payload.msgId || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        if (state.seenMessageIds.has(msgId)) return;
+        state.seenMessageIds.add(msgId);
+        if (state.seenMessageIds.size > 1000) {
+          const oldest = state.seenMessageIds.values().next().value;
+          state.seenMessageIds.delete(oldest);
+        }
 
         if (state.currentRoomCode) {
           saveRoomTextMessage(state.currentRoomCode, {
@@ -2577,6 +2586,8 @@
       const time = formatTimeNow();
       const msgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+      state.seenMessageIds.add(msgId);
+
       if (state.currentRoomCode) {
         saveRoomTextMessage(state.currentRoomCode, {
           id: msgId,
@@ -2593,14 +2604,6 @@
         text,
         time,
         outgoing: true
-      });
-
-      broadcastJson({
-        type: 'chat-text',
-        msgId,
-        senderNick: state.nickname,
-        text,
-        time
       });
 
       sendImmediateTextPayload({
@@ -2723,7 +2726,7 @@
         const files = Array.from(dom.mediaFileInput.files || []);
         dom.mediaFileInput.value = '';
         for (const file of files) {
-          sendFileToRoom(file);
+          void sendFileToRoom(file);
         }
       });
     }
