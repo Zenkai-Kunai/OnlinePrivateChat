@@ -511,6 +511,8 @@
     const ROOM_IDLE_RESET_MS = 30 * 60 * 1000; // Auto-reset room chat after 30 min idle
     const ROOM_STORE_PREFIX = 'pulsechat_room_store_v1_';
     const MAX_STORED_MSGS_PER_ROOM = 200;
+    const ROOM_MEDIA_DB_NAME = 'PulseChatMediaDB_v1';
+    const ROOM_MEDIA_STORE_NAME = 'room_media';
     const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
     const MQTT_TOPIC_PREFIX = 'pulsechat-room-v1/';
     const MQTT_KDF_SALT = new TextEncoder().encode('PULSECHAT_ROOM_SALT_V1');
@@ -900,6 +902,170 @@
       }
       rec.lastActivity = Date.now();
       writeRoomRecord(valid, rec);
+    }
+
+    // ==================== INDEXEDDB ROOM MEDIA PERSISTENCE (30-MIN IDLE RESET) ====================
+    function openRoomMediaDb() {
+      return new Promise((resolve) => {
+        if (!('indexedDB' in window)) {
+          resolve(null);
+          return;
+        }
+        try {
+          const req = indexedDB.open(ROOM_MEDIA_DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(ROOM_MEDIA_STORE_NAME)) {
+              const store = db.createObjectStore(ROOM_MEDIA_STORE_NAME, { keyPath: 'fileId' });
+              store.createIndex('by_room', 'roomCode', { unique: false });
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    }
+
+    async function saveRoomMediaRecord(roomCode, record) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid || !record || !record.fileId || !record.blob) return;
+      const db = await openRoomMediaDb();
+      if (!db) return;
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
+          store.put({
+            fileId: record.fileId,
+            roomCode: valid,
+            fileName: record.fileName || 'shared-media',
+            fileSize: Number(record.fileSize) || record.blob.size || 0,
+            mimeType: record.mimeType || record.blob.type || 'application/octet-stream',
+            senderNick: record.senderNick || 'Peer',
+            time: record.time || formatTimeNow(),
+            ts: Number(record.ts) || Date.now(),
+            blob: record.blob
+          });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch (_) {}
+    }
+
+    async function clearRoomMediaStore(roomCode) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid) return;
+      const db = await openRoomMediaDb();
+      if (!db) return;
+      try {
+        await new Promise((resolve) => {
+          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
+          const idx = store.index('by_room');
+          const req = idx.openCursor(IDBKeyRange.only(valid));
+          req.onsuccess = (ev) => {
+            const cursor = ev.target.result;
+            if (cursor) {
+              cursor.delete();
+              cursor.continue();
+            }
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch (_) {}
+    }
+
+    async function loadRoomMediaRecords(roomCode) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid) return [];
+      const db = await openRoomMediaDb();
+      if (!db) return [];
+      try {
+        return await new Promise((resolve) => {
+          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readonly');
+          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
+          const idx = store.index('by_room');
+          const req = idx.getAll(IDBKeyRange.only(valid));
+          req.onsuccess = () => {
+            const items = Array.isArray(req.result) ? req.result : [];
+            items.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+            resolve(items);
+          };
+          req.onerror = () => resolve([]);
+        });
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function appendCompletedMediaBubble({ fileId, fileName, fileSize, mimeType, senderNick, time, outgoing, blob }) {
+      const row = document.createElement('div');
+      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
+      if (fileId) row.id = `media-saved-${fileId}`;
+
+      const bubble = document.createElement('div');
+      bubble.className = `w-full max-w-[88%] sm:max-w-[380px] rounded-2xl p-3 shadow-2xs border ${
+        outgoing
+          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
+          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
+      }`;
+
+      const senderHeader = outgoing
+        ? `<div class="flex items-center justify-between gap-2 mb-1.5">
+             <span class="text-[11px] font-bold text-[#005c4b]">You</span>
+             <span class="text-[10px] text-[#667781]">${escapeHtml(time)}</span>
+           </div>`
+        : `<div class="flex items-center justify-between gap-2 mb-1.5">
+             <span class="text-[11px] font-bold text-[#008069] truncate">${escapeHtml(senderNick || 'Peer')}</span>
+             <span class="text-[10px] text-[#667781] shrink-0">${escapeHtml(time)}</span>
+           </div>`;
+
+      bubble.innerHTML = `
+        ${senderHeader}
+        <div class="flex items-center gap-2.5 bg-black/[0.04] rounded-xl p-2.5">
+          <div class="w-9 h-9 rounded-xl bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs sm:text-sm font-semibold text-[#111b21] truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>
+            <p class="text-[11px] text-[#667781]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</p>
+          </div>
+        </div>
+        <div id="restored-media-${escapeHtml(fileId || '')}" class="mt-2.5 space-y-2"></div>
+      `;
+
+      const mediaBox = bubble.querySelector(`#restored-media-${CSS.escape(fileId || '')}`);
+      if (mediaBox && blob) {
+        const previewWrap = document.createElement('div');
+        renderMediaPreviewInto(previewWrap, blob, mimeType, fileName);
+        if (previewWrap.childNodes.length > 0) {
+          mediaBox.appendChild(previewWrap);
+        }
+
+        const dlBtn = document.createElement('button');
+        dlBtn.type = 'button';
+        dlBtn.className = 'w-full py-2 px-3 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold shadow-2xs transition flex items-center justify-center gap-2 cursor-pointer';
+        dlBtn.innerHTML = `
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+          <span>Download to Device</span>
+        `;
+        dlBtn.addEventListener('click', () => {
+          triggerBlobDownload(blob, fileName);
+          showToast(`Downloading ${fileName}`);
+        });
+        mediaBox.appendChild(dlBtn);
+      }
+
+      row.appendChild(bubble);
+      dom.messagesContainer.appendChild(row);
+      scrollMessagesToBottom();
     }
 
     // ==================== BUILT-IN QR CODE MATRIX GENERATOR ====================
@@ -1306,18 +1472,17 @@
       const activityCheck = touchRoomActivity(validCode);
       const roomRec = readRoomRecord(validCode);
       if (activityCheck.expired) {
-        appendSystemNotice('Previous room messages were auto-reset after 30 minutes of inactivity.');
+        clearRoomMediaStore(validCode);
+        appendSystemNotice('Previous room messages & media were auto-reset after 30 minutes of inactivity.');
       }
-      if (roomRec.messages.length > 0) {
-        for (const m of roomRec.messages) {
-          const isMine = m.senderNick === state.nickname;
-          appendTextBubble({
-            senderNick: m.senderNick,
-            text: m.text,
-            time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
-            outgoing: isMine
-          });
-        }
+
+      const timelineItems = [];
+      for (const m of roomRec.messages) {
+        timelineItems.push({
+          kind: 'text',
+          ts: Number(m.ts) || 0,
+          data: m
+        });
       }
 
       try {
@@ -1328,6 +1493,62 @@
 
       initPeerConnection(0);
       setupMqttRoomTransport(validCode);
+
+      if (!activityCheck.expired) {
+        loadRoomMediaRecords(validCode).then((mediaItems) => {
+          if (state.currentRoomCode !== validCode) return;
+          for (const item of mediaItems) {
+            timelineItems.push({
+              kind: 'media',
+              ts: Number(item.ts) || 0,
+              data: item
+            });
+          }
+          timelineItems.sort((a, b) => a.ts - b.ts);
+          for (const entry of timelineItems) {
+            if (entry.kind === 'text') {
+              const m = entry.data;
+              appendTextBubble({
+                senderNick: m.senderNick,
+                text: m.text,
+                time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
+                outgoing: m.senderNick === state.nickname
+              });
+            } else if (entry.kind === 'media') {
+              const media = entry.data;
+              appendCompletedMediaBubble({
+                fileId: media.fileId,
+                fileName: media.fileName,
+                fileSize: media.fileSize,
+                mimeType: media.mimeType,
+                senderNick: media.senderNick,
+                time: media.time || formatTimeNow(new Date(media.ts || Date.now())),
+                outgoing: media.senderNick === state.nickname,
+                blob: media.blob
+              });
+            }
+          }
+        }).catch(() => {
+          for (const m of roomRec.messages) {
+            appendTextBubble({
+              senderNick: m.senderNick,
+              text: m.text,
+              time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
+              outgoing: m.senderNick === state.nickname
+            });
+          }
+        });
+      } else {
+        for (const m of roomRec.messages) {
+          appendTextBubble({
+            senderNick: m.senderNick,
+            text: m.text,
+            time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
+            outgoing: m.senderNick === state.nickname
+          });
+        }
+      }
+
       setTimeout(() => dom.messageInput.focus(), 80);
     }
 
@@ -1427,6 +1648,36 @@
 
       if (!sentViaDirectP2P && !sentViaRelay && queueIfDisconnected) {
         state.outboxQueue.push(obj);
+      }
+    }
+
+    function sendImmediateTextPayload(payloadObj) {
+      const openConns = getOpenConnections();
+      for (const conn of openConns) {
+        try {
+          conn.send(payloadObj);
+        } catch (_) {}
+      }
+
+      if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
+        publishToRoomMqtt(payloadObj);
+        return;
+      }
+
+      if (state.currentRoomCode) {
+        const relayPacket = JSON.stringify({
+          type: 'pulsechat-room-msg',
+          roomCode: state.currentRoomCode,
+          senderId: state.clientId,
+          payload: payloadObj
+        });
+        for (const ws of state.signalingSockets) {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(relayPacket);
+            } catch (_) {}
+          }
+        }
       }
     }
 
@@ -2088,7 +2339,7 @@
           if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
             await publishToRoomMqtt(chunkMsg);
             sentToAtLeastOne = true;
-            await new Promise((r) => setTimeout(r, 35));
+            await new Promise((r) => setTimeout(r, 15));
           } else {
             const relayPacket = JSON.stringify({
               type: 'pulsechat-room-msg',
@@ -2114,7 +2365,7 @@
         const pct = file.size > 0 ? (sentBytes / file.size) * 100 : 100;
         transferState.ui.setProgress(pct, speedStr, 'Sending...');
 
-        if (chunkIndex % 4 === 3) {
+        if (chunkIndex % 6 === 5) {
           await new Promise((r) => setTimeout(r, 0));
         }
       }
@@ -2123,6 +2374,18 @@
         const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
         transferState.ui.setProgress(100, formatSpeed(file.size / elapsedSec), 'Sent');
         transferState.ui.markCompleted(file, file.name, file.type || 'application/octet-stream');
+        if (state.currentRoomCode) {
+          saveRoomMediaRecord(state.currentRoomCode, {
+            fileId,
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type || 'application/octet-stream',
+            senderNick: state.nickname,
+            time,
+            ts: Date.now(),
+            blob: file
+          });
+        }
         state.outgoingTransfers.delete(fileId);
       }
     }
@@ -2268,6 +2531,18 @@
         inc.chunks = [];
         inc.ui.setProgress(100, speedStr, 'Ready');
         inc.ui.markCompleted(finalBlob, inc.fileName, inc.mimeType);
+        if (state.currentRoomCode) {
+          saveRoomMediaRecord(state.currentRoomCode, {
+            fileId,
+            fileName: inc.fileName,
+            fileSize: inc.fileSize || finalBlob.size,
+            mimeType: inc.mimeType || 'application/octet-stream',
+            senderNick: inc.senderNick || 'Peer',
+            time: inc.time || formatTimeNow(),
+            ts: Date.now(),
+            blob: finalBlob
+          });
+        }
         state.incomingTransfers.delete(fileId);
       }
     }
@@ -2321,6 +2596,14 @@
       });
 
       broadcastJson({
+        type: 'chat-text',
+        msgId,
+        senderNick: state.nickname,
+        text,
+        time
+      });
+
+      sendImmediateTextPayload({
         type: 'chat-text',
         msgId,
         senderNick: state.nickname,
@@ -2440,7 +2723,7 @@
         const files = Array.from(dom.mediaFileInput.files || []);
         dom.mediaFileInput.value = '';
         for (const file of files) {
-          await sendFileToRoom(file);
+          sendFileToRoom(file);
         }
       });
     }
