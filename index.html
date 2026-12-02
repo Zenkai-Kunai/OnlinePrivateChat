@@ -259,7 +259,7 @@
                 </li>
                 <li class="flex items-start gap-2.5">
                   <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">2</span>
-                  <span><strong>Live Timestamps:</strong> Every message shows the exact time it was sent.</span>
+                  <span><strong>Saved History (30-Min Idle Reset):</strong> Messages stay in the room for late joiners and auto-reset after 30 minutes with no active device.</span>
                 </li>
                 <li class="flex items-start gap-2.5">
                   <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">3</span>
@@ -508,6 +508,9 @@
     const CHUNK_SIZE = 262144; // 256 KB per chunk for fast pipelined media transfer
     const PEER_PREFIX = 'pulsechat_room_v2_';
     const MAX_ROOM_SLOTS = 8;
+    const ROOM_IDLE_RESET_MS = 30 * 60 * 1000; // Auto-reset room chat after 30 min idle
+    const ROOM_STORE_PREFIX = 'pulsechat_room_store_v1_';
+    const MAX_STORED_MSGS_PER_ROOM = 200;
 
     const EMOJIS = ['😀', '😂', '😍', '🥳', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😮', '😢', '📷', '🎵', '📎', '✅'];
 
@@ -668,6 +671,77 @@
       } catch (_) {
         return `?room=${encodeURIComponent(roomCode)}`;
       }
+    }
+
+    // ==================== 30-MINUTE ROOM MESSAGE STORE ====================
+    function getRoomStorageKey(roomCode) {
+      return `${ROOM_STORE_PREFIX}${roomCode}`;
+    }
+
+    function readRoomRecord(roomCode) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid) return { lastActivity: Date.now(), messages: [], expired: false };
+      try {
+        const raw = localStorage.getItem(getRoomStorageKey(valid));
+        if (!raw) {
+          const fresh = { lastActivity: Date.now(), messages: [] };
+          localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(fresh));
+          return { ...fresh, expired: false };
+        }
+        const parsed = JSON.parse(raw);
+        const lastActivity = Number(parsed && parsed.lastActivity) || Date.now();
+        const now = Date.now();
+        if (now - lastActivity > ROOM_IDLE_RESET_MS) {
+          const resetRec = { lastActivity: now, messages: [] };
+          localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(resetRec));
+          return { ...resetRec, expired: true };
+        }
+        const messages = Array.isArray(parsed.messages) ? parsed.messages.slice(-MAX_STORED_MSGS_PER_ROOM) : [];
+        return { lastActivity, messages, expired: false };
+      } catch (_) {
+        return { lastActivity: Date.now(), messages: [], expired: false };
+      }
+    }
+
+    function writeRoomRecord(roomCode, record) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid) return;
+      try {
+        const trimmed = {
+          lastActivity: Number(record.lastActivity) || Date.now(),
+          messages: Array.isArray(record.messages) ? record.messages.slice(-MAX_STORED_MSGS_PER_ROOM) : []
+        };
+        localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(trimmed));
+      } catch (_) {}
+    }
+
+    function touchRoomActivity(roomCode) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid) return { expired: false };
+      const rec = readRoomRecord(valid);
+      rec.lastActivity = Date.now();
+      writeRoomRecord(valid, rec);
+      return { expired: rec.expired };
+    }
+
+    function saveRoomTextMessage(roomCode, entry) {
+      const valid = sanitizeRoomCode(roomCode);
+      if (!valid || !entry || !entry.text) return;
+      const rec = readRoomRecord(valid);
+      const msgObj = {
+        id: entry.id || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        senderNick: entry.senderNick || 'Peer',
+        senderId: entry.senderId || '',
+        text: String(entry.text),
+        time: entry.time || formatTimeNow(),
+        ts: Number(entry.ts) || Date.now()
+      };
+      const exists = rec.messages.some((m) => m.id === msgObj.id);
+      if (!exists) {
+        rec.messages.push(msgObj);
+      }
+      rec.lastActivity = Date.now();
+      writeRoomRecord(valid, rec);
     }
 
     // ==================== BUILT-IN QR CODE MATRIX GENERATOR ====================
@@ -1059,17 +1133,34 @@
       dom.lobbyView.classList.add('hidden');
       dom.chatView.classList.remove('hidden');
       dom.activeRoomTitle.textContent = `Room ${validCode}`;
-      dom.roomWelcomeBanner.textContent = `Joined Room ${validCode} as ${state.nickname}. Share the 6-digit code or QR code to chat across devices.`;
+      dom.roomWelcomeBanner.textContent = `Joined Room ${validCode} as ${state.nickname}. Messages stay for 30 min idle and auto-reset after.`;
 
       dom.messagesContainer.innerHTML = '';
       const noticeWrapper = document.createElement('div');
       noticeWrapper.className = 'flex justify-center';
       noticeWrapper.innerHTML = `
         <div class="bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]">
-          Joined Room <strong>${escapeHtml(validCode)}</strong> as <strong>${escapeHtml(state.nickname)}</strong>. Share the 6-digit code or QR code to chat across devices.
+          Joined Room <strong>${escapeHtml(validCode)}</strong> as <strong>${escapeHtml(state.nickname)}</strong>. Chat resets automatically after 30 minutes of inactivity.
         </div>
       `;
       dom.messagesContainer.appendChild(noticeWrapper);
+
+      const activityCheck = touchRoomActivity(validCode);
+      const roomRec = readRoomRecord(validCode);
+      if (activityCheck.expired) {
+        appendSystemNotice('Previous room messages were auto-reset after 30 minutes of inactivity.');
+      }
+      if (roomRec.messages.length > 0) {
+        for (const m of roomRec.messages) {
+          const isMine = m.senderNick === state.nickname;
+          appendTextBubble({
+            senderNick: m.senderNick,
+            text: m.text,
+            time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
+            outgoing: isMine
+          });
+        }
+      }
 
       try {
         const url = new URL(window.location.href);
@@ -1082,6 +1173,9 @@
     }
 
     function leaveRoom() {
+      if (state.currentRoomCode) {
+        touchRoomActivity(state.currentRoomCode);
+      }
       cleanupPeerOnly();
       state.currentRoomCode = '';
       state.outboxQueue = [];
@@ -1300,6 +1394,7 @@
       setupSignalingChannels();
 
       peer.on('open', () => {
+        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
         refreshConnectionStatus();
         sendSignalEnvelope({ type: 'announce' });
         probeDeterministicRoomSlots();
@@ -1307,6 +1402,7 @@
         clearInterval(state.announceTimer);
         state.announceTimer = setInterval(() => {
           if (!state.currentRoomCode || !state.peer || state.peer.destroyed) return;
+          touchRoomActivity(state.currentRoomCode);
           sendSignalEnvelope({ type: 'announce' });
           probeDeterministicRoomSlots();
           for (const remoteId of state.discoveredPeers) {
@@ -1374,6 +1470,7 @@
       state.connections.set(conn.peer, conn);
 
       conn.on('open', () => {
+        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
         refreshConnectionStatus();
         flushOutboxQueue();
         try {
@@ -1390,6 +1487,7 @@
       });
 
       conn.on('close', () => {
+        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
         if (state.connections.get(conn.peer) === conn) {
           state.connections.delete(conn.peer);
         }
@@ -1707,6 +1805,7 @@
 
     async function sendFileToRoom(file) {
       if (!file) return;
+      if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
 
       const fileId = `f_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
@@ -1845,6 +1944,7 @@
 
     function handleIncomingData(senderPeerId, payload) {
       if (!payload || typeof payload !== 'object') return;
+      if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
 
       if (payload.type === 'peer-hello') {
         refreshConnectionStatus();
@@ -1854,10 +1954,25 @@
       if (payload.type === 'chat-text') {
         const text = String(payload.text || '').trim();
         if (!text) return;
+        const senderNick = payload.senderNick || 'Peer';
+        const time = payload.time || formatTimeNow();
+        const msgId = payload.msgId || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        if (state.currentRoomCode) {
+          saveRoomTextMessage(state.currentRoomCode, {
+            id: msgId,
+            senderNick,
+            senderId: senderPeerId,
+            text,
+            time,
+            ts: Date.now()
+          });
+        }
+
         appendTextBubble({
-          senderNick: payload.senderNick || 'Peer',
+          senderNick,
           text,
-          time: payload.time || formatTimeNow(),
+          time,
           outgoing: false
         });
         return;
@@ -2000,6 +2115,18 @@
       const text = dom.messageInput.value.trim();
       if (!text) return;
       const time = formatTimeNow();
+      const msgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      if (state.currentRoomCode) {
+        saveRoomTextMessage(state.currentRoomCode, {
+          id: msgId,
+          senderNick: state.nickname,
+          senderId: state.peer ? state.peer.id : '',
+          text,
+          time,
+          ts: Date.now()
+        });
+      }
 
       appendTextBubble({
         senderNick: state.nickname,
@@ -2010,6 +2137,7 @@
 
       broadcastJson({
         type: 'chat-text',
+        msgId,
         senderNick: state.nickname,
         text,
         time
@@ -2172,6 +2300,9 @@
     });
 
     window.addEventListener('beforeunload', () => {
+      if (state.currentRoomCode) {
+        touchRoomActivity(state.currentRoomCode);
+      }
       cleanupPeerOnly();
     });
   </script>
