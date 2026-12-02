@@ -3,42 +3,84 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PulseChat Rooms — Private P2P Chat & Media Sharing</title>
+  <title>PulseChat Rooms — Private Cross-Device Media Chat</title>
+
+  <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- PeerJS for WebRTC DataChannel peer-to-peer transfer across devices -->
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+          },
+          colors: {
+            wa: {
+              teal: '#008069',
+              tealDark: '#005c4b',
+              tealLight: '#00a884',
+              bg: '#efeae2',
+              panel: '#f0f2f5',
+              outBubble: '#d9fdd3',
+              inBubble: '#ffffff',
+              border: '#e9edef',
+              muted: '#667781'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    * {
+      box-sizing: border-box;
+    }
 
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 0;
+      background-color: #d1d7db;
+      overflow-x: hidden;
     }
 
     /* Subtle WhatsApp-inspired chat background pattern */
     .chat-wallpaper {
       background-color: #efeae2;
       background-image:
-        radial-gradient(rgba(17, 27, 33, 0.045) 1px, transparent 0),
+        radial-gradient(rgba(11, 20, 26, 0.045) 1px, transparent 0),
         radial-gradient(rgba(0, 128, 105, 0.04) 1px, transparent 0);
       background-size: 28px 28px;
       background-position: 0 0, 14px 14px;
     }
 
-    /* Custom clean scrollbar */
-    .custom-scroll::-webkit-scrollbar {
+    /* Clean thin scrollbars */
+    .thin-scrollbar::-webkit-scrollbar {
       width: 6px;
       height: 6px;
     }
-    .custom-scroll::-webkit-scrollbar-track {
+    .thin-scrollbar::-webkit-scrollbar-track {
       background: transparent;
     }
-    .custom-scroll::-webkit-scrollbar-thumb {
-      background: rgba(11, 20, 26, 0.2);
+    .thin-scrollbar::-webkit-scrollbar-thumb {
+      background: rgba(102, 119, 129, 0.35);
       border-radius: 9999px;
     }
-    .custom-scroll::-webkit-scrollbar-thumb:hover {
-      background: rgba(11, 20, 26, 0.35);
+    .thin-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: rgba(102, 119, 129, 0.55);
     }
 
+    /* Smooth modal entrance */
     @keyframes popIn {
       0% {
         opacity: 0;
@@ -50,42 +92,50 @@
       }
     }
     .animate-pop-in {
-      animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: popIn 0.18s ease-out forwards;
+    }
+
+    /* Custom 6-digit input spacing */
+    .room-code-input {
+      letter-spacing: 0.35em;
     }
   </style>
 </head>
-<body class="bg-[#d1d7db] text-[#111b21] antialiased selection:bg-[#00a884]/20">
-  <!-- Top emerald accent bar like WhatsApp Web -->
-  <div class="fixed top-0 left-0 right-0 h-32 bg-[#008069] -z-10"></div>
+<body class="min-h-screen w-full text-[#111b21] antialiased selection:bg-[#00a884]/20">
 
-  <!-- Main Responsive Shell -->
-  <div class="min-h-screen w-full flex items-center justify-center p-0 sm:p-4 lg:p-6">
-    <div class="w-full max-w-6xl h-[100dvh] sm:h-[92dvh] bg-[#f0f2f5] sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/5 relative">
+  <!-- Top decorative teal bar on desktop like WhatsApp Web -->
+  <div class="fixed top-0 left-0 right-0 h-32 bg-[#00a884] z-0 hidden md:block"></div>
+
+  <!-- Main App Shell -->
+  <div class="relative z-10 min-h-screen w-full flex flex-col items-center justify-center p-0 sm:p-3 md:p-5">
+    <div id="appShell" class="w-full max-w-6xl h-[100dvh] sm:h-[94dvh] bg-white sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col border border-black/5">
 
       <!-- ==================== LOBBY / ROOM ENTRY VIEW ==================== -->
-      <section id="lobbyView" class="flex-1 flex flex-col overflow-y-auto custom-scroll bg-[#f0f2f5]">
-        <!-- Lobby Header -->
-        <header class="bg-[#008069] text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+      <section id="lobbyView" class="flex-1 flex flex-col overflow-y-auto thin-scrollbar bg-[#f8faf9]">
+        <!-- Top Header -->
+        <header class="bg-[#008069] text-white px-4 sm:px-7 py-4 flex items-center justify-between gap-3 shadow-sm shrink-0">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+              <!-- Chat bubble SVG icon -->
               <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
               </svg>
             </div>
             <div class="min-w-0">
-              <h1 class="font-bold text-lg sm:text-xl tracking-tight truncate">PulseChat Rooms</h1>
-              <p class="text-xs text-white/80 truncate">Private 6-digit rooms • Instant QR • Direct media transfer</p>
+              <h1 class="text-lg sm:text-xl font-bold tracking-tight truncate">PulseChat Rooms</h1>
+              <p class="text-xs text-white/85 truncate">Private 6-digit rooms • QR invite • Fast media transfer</p>
             </div>
           </div>
 
+          <!-- Nickname Pill Button -->
           <button
             id="editNicknameBtn"
             type="button"
-            class="flex items-center gap-2 bg-white/15 hover:bg-white/25 active:scale-[0.99] transition px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium shrink-0"
+            class="flex items-center gap-2 bg-white/15 hover:bg-white/25 active:scale-[0.99] transition px-3 py-2 rounded-full text-xs sm:text-sm font-medium shrink-0 cursor-pointer"
             title="Change your nickname"
           >
-            <span class="w-2 h-2 rounded-full bg-[#25d366]"></span>
-            <span id="lobbyNicknameLabel" class="max-w-[110px] sm:max-w-[160px] truncate">Guest</span>
+            <span class="w-2 h-2 rounded-full bg-[#4ade80]"></span>
+            <span id="lobbyNicknameLabel" class="max-w-[110px] sm:max-w-[160px] truncate">Set Nickname</span>
             <svg class="w-3.5 h-3.5 opacity-80" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
             </svg>
@@ -93,128 +143,129 @@
         </header>
 
         <!-- Lobby Content Grid -->
-        <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 p-4 sm:p-8 max-w-5xl w-full mx-auto items-center">
-          <!-- Left Column: Create Private Room + Auto QR -->
-          <div class="lg:col-span-6 bg-white rounded-2xl p-6 shadow-sm border border-black/5 flex flex-col items-center text-center">
-            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#00a884]/10 text-[#008069] mb-3">
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-              </svg>
-              Your Private Room Code
+        <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5 p-4 sm:p-7 max-w-5xl w-full mx-auto items-start">
+
+          <!-- Left Column: Create Private 6-Digit Room + Auto QR Code -->
+          <div class="lg:col-span-6 bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6 flex flex-col items-center text-center">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#e7f8f3] text-[#008069] mb-3">
+              <span class="w-2 h-2 rounded-full bg-[#00a884]"></span>
+              Instant Room &amp; QR Code
             </span>
 
-            <div class="flex items-center justify-center gap-2 my-1">
-              <div id="lobbyRoomCodeDisplay" class="text-3xl sm:text-4xl font-bold tracking-[0.22em] text-[#111b21] select-all pl-2">
-                ------
-              </div>
+            <h2 class="text-lg sm:text-xl font-bold text-[#111b21]">Your Private Room Code</h2>
+            <p class="text-xs sm:text-sm text-[#667781] mt-1 max-w-sm">
+              Share this 6-digit code or scan the QR code on another device to open the room directly.
+            </p>
+
+            <!-- 6-Digit Code Display -->
+            <div class="mt-4 flex items-center justify-center gap-2 bg-[#f0f2f5] border border-[#e2e8ec] px-5 py-3 rounded-2xl">
+              <span id="lobbyRoomCodeDisplay" class="text-2xl sm:text-3xl font-bold tracking-[0.28em] text-[#008069] select-all">------</span>
+            </div>
+
+            <!-- Action Buttons for Generated Code -->
+            <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <button
+                id="copyRoomCodeBtn"
+                type="button"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium bg-[#f0f2f5] hover:bg-[#e4e7eb] text-[#111b21] transition cursor-pointer"
+              >
+                <svg class="w-4 h-4 text-[#008069]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+                <span id="copyCodeText">Copy Code</span>
+              </button>
+
               <button
                 id="regenerateCodeBtn"
                 type="button"
-                class="p-2.5 rounded-xl text-[#54656f] hover:text-[#111b21] hover:bg-[#f0f2f5] transition"
-                title="Generate new 6-digit code"
+                class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium bg-[#f0f2f5] hover:bg-[#e4e7eb] text-[#111b21] transition cursor-pointer"
               >
-                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <svg class="w-4 h-4 text-[#008069]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
+                New 6-Digit Code
               </button>
             </div>
 
-            <p class="text-xs text-[#667781] max-w-xs mt-1 mb-4">
-              Scan this QR code on another device to open the room automatically, or share the 6-digit code.
-            </p>
-
-            <!-- Auto-generated QR Code Box -->
-            <div class="p-3.5 rounded-2xl bg-[#f8fafc] border border-black/10 shadow-inner mb-4">
-              <canvas id="lobbyQrCanvas" class="w-44 h-44 sm:w-48 sm:h-48 block rounded-lg"></canvas>
+            <!-- Auto-Generated QR Code Box -->
+            <div class="mt-5 p-3.5 rounded-2xl bg-white border-2 border-dashed border-[#00a884]/40 flex flex-col items-center">
+              <canvas id="lobbyQrCanvas" class="rounded-lg bg-white"></canvas>
+              <p class="text-[11px] text-[#667781] mt-2">Scan with your phone camera to open this room</p>
+              <p id="lobbyInviteUrlHint" class="text-[10px] text-[#8696a0] mt-0.5 max-w-[250px] truncate"></p>
             </div>
 
-            <div class="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                id="copyInviteLinkBtn"
-                type="button"
-                class="w-full py-2.5 px-4 rounded-xl border border-[#008069]/30 text-[#008069] hover:bg-[#008069]/5 font-semibold text-sm transition flex items-center justify-center gap-2"
-              >
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-                </svg>
-                <span id="copyInviteLabel">Copy Invite Link</span>
-              </button>
-
-              <button
-                id="enterOwnRoomBtn"
-                type="button"
-                class="w-full py-2.5 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] active:scale-[0.99] text-white font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2"
-              >
-                <span>Open My Room</span>
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
-                </svg>
-              </button>
-            </div>
+            <!-- Enter Generated Room Button -->
+            <button
+              id="enterGeneratedRoomBtn"
+              type="button"
+              class="mt-5 w-full py-3 px-5 rounded-xl bg-[#00a884] hover:bg-[#008f70] active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-md shadow-[#00a884]/20 transition flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Enter My Room</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
           </div>
 
-          <!-- Right Column: Join Existing 6-Digit Room -->
-          <div class="lg:col-span-6 flex flex-col gap-4">
-            <div class="bg-white rounded-2xl p-6 shadow-sm border border-black/5">
-              <h2 class="text-lg font-bold text-[#111b21] mb-1">Join a Room with 6-Digit Code</h2>
-              <p class="text-sm text-[#54656f] mb-5">
-                Enter the 6-digit number shared by your friend to connect and exchange messages and media.
+          <!-- Right Column: Join Existing 6-Digit Room + How It Works -->
+          <div class="lg:col-span-6 flex flex-col gap-5">
+            <div class="bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#eef2ff] text-[#4338ca] mb-3">
+                Join Another Device
+              </span>
+              <h2 class="text-lg sm:text-xl font-bold text-[#111b21]">Enter a 6-Digit Room Code</h2>
+              <p class="text-xs sm:text-sm text-[#667781] mt-1">
+                Got a 6-digit code from another person or device? Type it below to join their private chat room.
               </p>
 
-              <form id="joinRoomForm" class="space-y-4">
+              <form id="joinRoomForm" class="mt-4 space-y-3">
                 <div>
-                  <label for="joinCodeInput" class="block text-xs font-semibold uppercase tracking-wider text-[#54656f] mb-2">
-                    6-Digit Room Code
+                  <label for="joinRoomInput" class="block text-xs font-semibold uppercase tracking-wider text-[#667781] mb-1.5">
+                    6-Digit Room Number
                   </label>
                   <input
-                    id="joinCodeInput"
+                    id="joinRoomInput"
                     type="text"
                     inputmode="numeric"
                     maxlength="6"
                     pattern="[0-9]*"
-                    placeholder="e.g. 482910"
-                    class="w-full text-center text-2xl sm:text-3xl font-bold tracking-[0.35em] py-3.5 px-4 rounded-xl bg-[#f0f2f5] border-2 border-transparent focus:border-[#00a884] focus:bg-white outline-none transition text-[#111b21]"
-                    required
+                    placeholder="000000"
+                    autocomplete="off"
+                    class="room-code-input w-full text-center text-2xl font-bold py-3 px-4 rounded-xl border border-[#d1d7db] focus:border-[#00a884] focus:ring-4 focus:ring-[#00a884]/15 outline-none transition text-[#111b21] bg-[#f8faf9]"
                   />
                 </div>
-
+                <p id="joinRoomError" class="text-xs text-red-600 font-medium hidden">
+                  Please enter a valid 6-digit number (0–9).
+                </p>
                 <button
                   type="submit"
-                  class="w-full py-3.5 px-5 rounded-xl bg-[#008069] hover:bg-[#006d59] active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-sm transition flex items-center justify-center gap-2"
+                  class="w-full py-3 px-5 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
                   </svg>
-                  <span>Join Chat Room</span>
+                  <span>Join Room</span>
                 </button>
               </form>
             </div>
 
             <!-- Feature Highlights Card -->
-            <div class="bg-white/80 rounded-2xl p-5 border border-black/5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-left">
-              <div class="p-2">
-                <div class="w-8 h-8 rounded-lg bg-[#00a884]/15 text-[#008069] flex items-center justify-center mb-2 font-bold text-sm">%</div>
-                <div class="text-xs font-semibold text-[#111b21]">Live Progress & Cancel</div>
-                <p class="text-[11px] text-[#667781] mt-0.5">Skip unwanted files before downloading.</p>
-              </div>
-              <div class="p-2">
-                <div class="w-8 h-8 rounded-lg bg-[#00a884]/15 text-[#008069] flex items-center justify-center mb-2">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
-                </div>
-                <div class="text-xs font-semibold text-[#111b21]">Save to Downloads</div>
-                <p class="text-[11px] text-[#667781] mt-0.5">One-tap download for photos, videos & files.</p>
-              </div>
-              <div class="p-2">
-                <div class="w-8 h-8 rounded-lg bg-[#00a884]/15 text-[#008069] flex items-center justify-center mb-2">
-                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-                <div class="text-xs font-semibold text-[#111b21]">Sent Timestamps</div>
-                <p class="text-[11px] text-[#667781] mt-0.5">Every message shows exact send time.</p>
-              </div>
+            <div class="bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6">
+              <h3 class="text-sm font-bold text-[#111b21] uppercase tracking-wider mb-3">What You Can Do</h3>
+              <ul class="space-y-3 text-xs sm:text-sm text-[#3b4a54]">
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">1</span>
+                  <span><strong>Nickname Popup:</strong> Every user sets a nickname before entering the chat so everyone sees who sent each message.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">2</span>
+                  <span><strong>Live Timestamps:</strong> Every message shows the exact time it was sent.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">3</span>
+                  <span><strong>All Media + Progress + Cancel + Save:</strong> Send photos, videos, audio, PDFs, or any file with live <strong>%</strong> progress, a <strong>Cancel</strong> button to skip unwanted downloads, and a <strong>Download</strong> button to save straight to your device.</span>
+                </li>
+              </ul>
             </div>
           </div>
         </div>
@@ -222,14 +273,14 @@
 
       <!-- ==================== ACTIVE CHAT ROOM VIEW ==================== -->
       <section id="chatView" class="hidden flex-1 flex flex-col h-full overflow-hidden">
-        <!-- WhatsApp-style Chat Header -->
-        <header class="bg-[#008069] text-white px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 shrink-0 shadow-sm z-10">
+        <!-- WhatsApp-style Room Header -->
+        <header class="bg-[#008069] text-white px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 shadow-sm shrink-0 z-20">
           <div class="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               id="leaveRoomBtn"
               type="button"
-              class="p-2 rounded-full hover:bg-white/15 active:scale-95 transition shrink-0"
-              title="Back to rooms"
+              class="p-2 rounded-full hover:bg-white/15 active:scale-95 transition cursor-pointer shrink-0"
+              title="Leave room"
             >
               <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
@@ -242,29 +293,29 @@
 
             <div class="min-w-0">
               <div class="flex items-center gap-2">
-                <h2 id="activeRoomTitle" class="font-semibold text-sm sm:text-base truncate">Room ------</h2>
+                <h2 id="activeRoomTitle" class="font-bold text-sm sm:text-base truncate">Room ------</h2>
                 <button
-                  id="copyRoomCodeHeaderBtn"
+                  id="headerCopyCodeBtn"
                   type="button"
-                  class="text-[11px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded-md font-medium transition shrink-0"
-                  title="Copy 6-digit code"
+                  class="text-[11px] bg-white/15 hover:bg-white/25 px-2 py-0.5 rounded-md font-medium transition cursor-pointer shrink-0"
+                  title="Copy 6-digit room code"
                 >
                   Copy
                 </button>
               </div>
-              <div class="flex items-center gap-1.5 text-xs text-white/85 truncate">
-                <span id="connectionDot" class="w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
+              <div class="flex items-center gap-1.5 text-xs text-white/90 truncate">
+                <span id="connectionStatusDot" class="w-2 h-2 rounded-full bg-amber-300 shrink-0"></span>
                 <span id="connectionStatusText" class="truncate">Connecting room signaling...</span>
               </div>
             </div>
           </div>
 
-          <!-- Header Actions: QR Modal & Nickname Badge -->
+          <!-- Header Right Controls: QR Modal Trigger + Nickname Badge -->
           <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
-              id="openQrModalBtn"
+              id="openRoomQrBtn"
               type="button"
-              class="flex items-center gap-1.5 bg-white/15 hover:bg-white/25 active:scale-95 transition px-3 py-1.5 rounded-full text-xs font-semibold"
+              class="inline-flex items-center gap-1.5 bg-white/15 hover:bg-white/25 active:scale-95 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs sm:text-sm font-medium transition cursor-pointer"
               title="Show Room QR Code"
             >
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -274,65 +325,71 @@
             </button>
 
             <button
-              id="chatNicknameBtn"
+              id="chatChangeNickBtn"
               type="button"
-              class="flex items-center gap-1.5 bg-black/15 hover:bg-black/25 transition px-3 py-1.5 rounded-full text-xs font-medium max-w-[110px] sm:max-w-[150px]"
+              class="bg-[#005c4b] hover:bg-[#004a3c] px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold max-w-[100px] sm:max-w-[140px] truncate transition cursor-pointer"
               title="Change nickname"
             >
-              <span id="chatNicknameLabel" class="truncate">Guest</span>
+              <span id="chatNicknameBadge">Guest</span>
             </button>
           </div>
         </header>
 
-        <!-- Messages & Media Timeline -->
-        <main id="messagesContainer" class="flex-1 overflow-y-auto custom-scroll chat-wallpaper px-3 sm:px-8 py-4 space-y-3">
-          <!-- System welcome banner injected dynamically -->
+        <!-- Messages Timeline -->
+        <main id="messagesContainer" class="flex-1 chat-wallpaper overflow-y-auto thin-scrollbar px-3 sm:px-8 py-4 space-y-3">
+          <!-- System Notice Banner -->
+          <div class="flex justify-center">
+            <div id="roomWelcomeBanner" class="bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]">
+              Joined room. Share the 6-digit code or QR code to chat across devices.
+            </div>
+          </div>
         </main>
 
-        <!-- Quick Emoji Strip (toggleable) -->
-        <div id="emojiBar" class="hidden bg-[#f0f2f5] border-t border-black/5 px-3 py-2 flex items-center gap-1.5 overflow-x-auto custom-scroll shrink-0">
-          <!-- Populated via JS -->
-        </div>
+        <!-- Emoji Quick Bar (toggled by emoji button) -->
+        <div id="emojiBar" class="hidden bg-[#f0f2f5] border-t border-[#e9edef] px-3 py-2 flex items-center gap-1.5 overflow-x-auto thin-scrollbar shrink-0"></div>
 
-        <!-- WhatsApp-style Message & Media Composer -->
-        <footer class="bg-[#f0f2f5] px-2.5 sm:px-4 py-2.5 border-t border-black/5 shrink-0">
-          <form id="chatMessageForm" class="flex items-end gap-1.5 sm:gap-2 max-w-5xl mx-auto">
-            <button
-              id="emojiToggleBtn"
-              type="button"
-              class="p-2.5 rounded-full text-[#54656f] hover:text-[#111b21] hover:bg-black/5 transition shrink-0"
-              title="Emojis"
-            >
-              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-            </button>
+        <!-- Bottom Composer Bar -->
+        <footer class="bg-[#f0f2f5] px-2.5 sm:px-4 py-2.5 border-t border-[#e9edef] flex items-end gap-2 shrink-0">
+          <!-- Emoji Toggle -->
+          <button
+            id="emojiToggleBtn"
+            type="button"
+            class="p-2.5 rounded-full text-[#54656f] hover:bg-black/5 active:scale-95 transition shrink-0 cursor-pointer"
+            title="Insert emoji"
+          >
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </button>
 
-            <button
-              id="attachMediaBtn"
-              type="button"
-              class="p-2.5 rounded-full text-[#54656f] hover:text-[#111b21] hover:bg-black/5 transition shrink-0"
-              title="Send any media or file"
-            >
-              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
-              </svg>
-            </button>
-            <input id="mediaFileInput" type="file" multiple class="hidden" />
+          <!-- Attach Any Media / File Button -->
+          <button
+            id="attachMediaBtn"
+            type="button"
+            class="p-2.5 rounded-full text-[#54656f] hover:bg-black/5 active:scale-95 transition shrink-0 cursor-pointer"
+            title="Send photo, video, audio, or any file"
+          >
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+            </svg>
+          </button>
+          <input id="mediaFileInput" type="file" multiple class="hidden" />
 
-            <div class="flex-1 bg-white rounded-2xl px-3.5 py-2 shadow-sm border border-black/5 flex items-center">
+          <!-- Text Message Input -->
+          <form id="chatMessageForm" class="flex-1 flex items-end gap-2">
+            <div class="flex-1 bg-white rounded-2xl border border-[#e2e8ec] focus-within:border-[#00a884] px-3.5 py-2 shadow-2xs flex items-center">
               <textarea
                 id="messageInput"
                 rows="1"
                 placeholder="Type a message"
-                class="w-full resize-none bg-transparent outline-none text-sm sm:text-[15px] text-[#111b21] max-h-32 leading-5 custom-scroll"
+                class="w-full resize-none bg-transparent text-sm text-[#111b21] placeholder-[#667781] outline-none max-h-32 leading-5 thin-scrollbar"
               ></textarea>
             </div>
 
             <button
               id="sendMessageBtn"
               type="submit"
-              class="p-3 rounded-full bg-[#00a884] hover:bg-[#008f6f] active:scale-95 text-white shadow-sm transition shrink-0 flex items-center justify-center"
+              class="w-11 h-11 rounded-full bg-[#00a884] hover:bg-[#008f70] active:scale-95 text-white flex items-center justify-center shadow-sm transition shrink-0 cursor-pointer"
               title="Send message"
             >
               <svg class="w-5 h-5 translate-x-0.5" fill="currentColor" viewBox="0 0 24 24">
@@ -346,45 +403,48 @@
   </div>
 
   <!-- ==================== NICKNAME POPUP MODAL ==================== -->
-  <div id="nicknameModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-black/10 animate-pop-in">
-      <div class="w-12 h-12 rounded-2xl bg-[#00a884]/15 text-[#008069] flex items-center justify-center mb-4">
+  <div id="nicknameModal" class="fixed inset-0 z-50 hidden bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-black/10 p-6 animate-pop-in">
+      <div class="w-12 h-12 rounded-2xl bg-[#e7f8f3] text-[#008069] flex items-center justify-center mb-4">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
         </svg>
       </div>
 
-      <h3 class="text-xl font-bold text-[#111b21]">Choose Your Nickname</h3>
-      <p class="text-sm text-[#54656f] mt-1 mb-4">
-        Enter the nickname your friends will see in the chat room before joining.
+      <h3 class="text-xl font-bold text-[#111b21]">Enter Your Nickname</h3>
+      <p class="text-sm text-[#667781] mt-1">
+        Choose a nickname that will appear on your messages inside the chat room.
       </p>
 
-      <form id="nicknameForm" class="space-y-4">
+      <form id="nicknameForm" class="mt-4 space-y-4">
         <div>
+          <label for="nicknameInput" class="block text-xs font-semibold uppercase tracking-wider text-[#667781] mb-1.5">
+            Nickname
+          </label>
           <input
             id="nicknameInput"
             type="text"
             maxlength="24"
-            placeholder="Your nickname (e.g. Alex)"
-            class="w-full px-4 py-3 rounded-xl bg-[#f0f2f5] border-2 border-transparent focus:border-[#00a884] focus:bg-white outline-none text-sm sm:text-base font-medium text-[#111b21] transition"
+            placeholder="e.g. Alex, Maya, Device 2..."
             required
+            class="w-full px-4 py-3 rounded-xl border border-[#d1d7db] focus:border-[#00a884] focus:ring-4 focus:ring-[#00a884]/15 outline-none text-sm font-medium text-[#111b21]"
           />
-          <p id="nicknameError" class="hidden text-xs text-red-600 mt-1.5 font-medium">
+          <p id="nicknameError" class="text-xs text-red-600 font-medium mt-1.5 hidden">
             Please enter a nickname (1–24 characters).
           </p>
         </div>
 
-        <div class="flex items-center justify-end gap-2.5 pt-1">
+        <div class="flex items-center justify-end gap-2 pt-1">
           <button
             id="cancelNicknameBtn"
             type="button"
-            class="px-4 py-2.5 rounded-xl text-sm font-semibold text-[#54656f] hover:bg-[#f0f2f5] transition"
+            class="px-4 py-2.5 rounded-xl text-sm font-medium text-[#54656f] hover:bg-[#f0f2f5] transition cursor-pointer"
           >
             Cancel
           </button>
           <button
             type="submit"
-            class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#00a884] hover:bg-[#008f6f] text-white shadow-sm transition"
+            class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#00a884] hover:bg-[#008f70] text-white shadow-sm transition cursor-pointer"
           >
             Continue
           </button>
@@ -393,16 +453,16 @@
     </div>
   </div>
 
-  <!-- ==================== QR CODE POPUP MODAL ==================== -->
-  <div id="qrModal" class="fixed inset-0 z-50 hidden bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-black/10 text-center animate-pop-in">
+  <!-- ==================== ROOM QR POPUP MODAL ==================== -->
+  <div id="qrModal" class="fixed inset-0 z-50 hidden bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl border border-black/10 p-6 text-center animate-pop-in">
       <div class="flex items-center justify-between mb-2">
-        <h3 class="text-lg font-bold text-[#111b21]">Scan to Join Room</h3>
+        <span class="text-xs font-bold uppercase tracking-wider text-[#008069]">Room QR Invite</span>
         <button
           id="closeQrModalBtn"
           type="button"
-          class="p-1.5 rounded-full text-[#54656f] hover:bg-[#f0f2f5] transition"
-          aria-label="Close QR modal"
+          class="p-1.5 rounded-full text-[#667781] hover:bg-[#f0f2f5] transition cursor-pointer"
+          aria-label="Close QR popup"
         >
           <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -410,340 +470,44 @@
         </button>
       </div>
 
-      <p class="text-xs text-[#54656f] mb-4">
-        Point another device's camera at this QR code to open the room automatically.
+      <h3 id="modalRoomCodeTitle" class="text-2xl font-bold tracking-[0.2em] text-[#111b21] mt-1">------</h3>
+      <p class="text-xs text-[#667781] mt-1">
+        Scan this QR code with another device to open this room automatically.
       </p>
 
-      <div class="inline-flex p-4 rounded-2xl bg-[#f8fafc] border border-black/10 mb-3">
-        <canvas id="modalQrCanvas" class="w-52 h-52 block"></canvas>
+      <div class="mt-4 p-4 rounded-2xl bg-[#f8faf9] border border-[#e9edef] inline-flex flex-col items-center">
+        <canvas id="modalQrCanvas" class="bg-white rounded-lg"></canvas>
       </div>
 
-      <div class="text-2xl font-bold tracking-[0.25em] text-[#111b21] mb-4" id="modalRoomCodeText">
-        ------
+      <div class="mt-4 flex items-center gap-2">
+        <button
+          id="modalCopyLinkBtn"
+          type="button"
+          class="flex-1 py-2.5 px-3 rounded-xl bg-[#f0f2f5] hover:bg-[#e4e7eb] text-xs sm:text-sm font-semibold text-[#111b21] transition cursor-pointer"
+        >
+          Copy Room Link
+        </button>
+        <button
+          id="modalDoneQrBtn"
+          type="button"
+          class="flex-1 py-2.5 px-3 rounded-xl bg-[#00a884] hover:bg-[#008f70] text-xs sm:text-sm font-semibold text-white transition cursor-pointer"
+        >
+          Done
+        </button>
       </div>
-
-      <button
-        id="modalCopyLinkBtn"
-        type="button"
-        class="w-full py-2.5 px-4 rounded-xl bg-[#008069] hover:bg-[#006d59] text-white font-semibold text-sm transition"
-      >
-        Copy Room Link
-      </button>
     </div>
   </div>
 
-  <!-- Non-blocking Toast Banner -->
-  <div id="toastBanner" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 hidden pointer-events-none">
-    <div id="toastMessage" class="bg-[#111b21] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg">
-      Copied!
-    </div>
+  <!-- ==================== TOAST NOTIFICATION ==================== -->
+  <div id="toastBanner" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden bg-[#111b21] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg pointer-events-none">
+    Copied!
   </div>
 
   <script>
-    // ==================== COMPACT DETERMINISTIC QR CODE MATRIX GENERATOR ====================
-    // Generates a scannable QR code onto any <canvas> without external QR CDN dependencies.
-    const QRGenerator = (() => {
-      const GF_EXP = new Uint8Array(512);
-      const GF_LOG = new Uint8Array(256);
-      let x = 1;
-      for (let i = 0; i < 255; i++) {
-        GF_EXP[i] = x;
-        GF_LOG[x] = i;
-        x <<= 1;
-        if (x & 0x100) x ^= 0x11d;
-      }
-      for (let i = 255; i < 512; i++) {
-        GF_EXP[i] = GF_EXP[i - 255];
-      }
-
-      function gfMul(a, b) {
-        if (a === 0 || b === 0) return 0;
-        return GF_EXP[(GF_LOG[a] + GF_LOG[b]) % 255];
-      }
-
-      function polyMul(p, q) {
-        const res = new Uint8Array(p.length + q.length - 1);
-        for (let i = 0; i < p.length; i++) {
-          for (let j = 0; j < q.length; j++) {
-            res[i + j] ^= gfMul(p[i], q[j]);
-          }
-        }
-        return res;
-      }
-
-      function rsGeneratorPoly(ecLen) {
-        let poly = new Uint8Array([1]);
-        for (let i = 0; i < ecLen; i++) {
-          poly = polyMul(poly, new Uint8Array([1, GF_EXP[i]]));
-        }
-        return poly;
-      }
-
-      function rsEncode(data, ecLen) {
-        const gen = rsGeneratorPoly(ecLen);
-        const out = new Uint8Array(data.length + ecLen);
-        out.set(data);
-        for (let i = 0; i < data.length; i++) {
-          const factor = out[i];
-          if (factor !== 0) {
-            for (let j = 0; j < gen.length; j++) {
-              out[i + j] ^= gfMul(gen[j], factor);
-            }
-          }
-        }
-        return out.slice(data.length);
-      }
-
-      // Version capacity table (Low EC level) for byte mode up to Version 6
-      const SPECS = [
-        null,
-        { version: 1, size: 21, totalBytes: 26, ecBytes: 7, blocks: 1, align: [] },
-        { version: 2, size: 25, totalBytes: 44, ecBytes: 10, blocks: 1, align: [6, 18] },
-        { version: 3, size: 29, totalBytes: 70, ecBytes: 15, blocks: 1, align: [6, 22] },
-        { version: 4, size: 33, totalBytes: 100, ecBytes: 20, blocks: 1, align: [6, 26] },
-        { version: 5, size: 37, totalBytes: 134, ecBytes: 26, blocks: 1, align: [6, 30] },
-        { version: 6, size: 41, totalBytes: 172, ecBytes: 18, blocks: 2, align: [6, 34] }
-      ];
-
-      function pickSpec(byteLen) {
-        for (let v = 1; v <= 6; v++) {
-          const s = SPECS[v];
-          const dataCap = s.totalBytes - s.ecBytes * s.blocks - 3;
-          if (byteLen <= dataCap) return s;
-        }
-        return SPECS[6];
-      }
-
-      function buildCodewords(text, spec) {
-        const utf8 = new TextEncoder().encode(text.slice(0, 115));
-        const bits = [];
-        const pushBits = (val, len) => {
-          for (let i = len - 1; i >= 0; i--) {
-            bits.push((val >> i) & 1);
-          }
-        };
-
-        // Byte mode indicator (0100) + character count (8 bits for v1-9)
-        pushBits(0b0100, 4);
-        pushBits(utf8.length, 8);
-        for (const b of utf8) pushBits(b, 8);
-
-        const dataBytesTotal = spec.totalBytes - spec.ecBytes * spec.blocks;
-        const maxBits = dataBytesTotal * 8;
-        const termLen = Math.min(4, maxBits - bits.length);
-        if (termLen > 0) pushBits(0, termLen);
-        while (bits.length % 8 !== 0) bits.push(0);
-
-        const dataBytes = [];
-        for (let i = 0; i < bits.length; i += 8) {
-          let byte = 0;
-          for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
-          dataBytes.push(byte);
-        }
-
-        const padBytes = [0xec, 0x11];
-        let padIdx = 0;
-        while (dataBytes.length < dataBytesTotal) {
-          dataBytes.push(padBytes[padIdx % 2]);
-          padIdx++;
-        }
-
-        // Split into blocks and compute RS parity
-        const blockSize = Math.floor(dataBytesTotal / spec.blocks);
-        const extraBlocks = dataBytesTotal % spec.blocks;
-        const dataBlocks = [];
-        const ecBlocks = [];
-        let offset = 0;
-
-        for (let b = 0; b < spec.blocks; b++) {
-          const len = blockSize + (b >= spec.blocks - extraBlocks ? 1 : 0);
-          const slice = new Uint8Array(dataBytes.slice(offset, offset + len));
-          offset += len;
-          dataBlocks.push(slice);
-          ecBlocks.push(rsEncode(slice, spec.ecBytes));
-        }
-
-        const finalBytes = [];
-        const maxBlockLen = Math.max(...dataBlocks.map((d) => d.length));
-        for (let i = 0; i < maxBlockLen; i++) {
-          for (const blk of dataBlocks) {
-            if (i < blk.length) finalBytes.push(blk[i]);
-          }
-        }
-        for (let i = 0; i < spec.ecBytes; i++) {
-          for (const ec of ecBlocks) {
-            finalBytes.push(ec[i]);
-          }
-        }
-
-        const outBits = [];
-        for (const byte of finalBytes) {
-          for (let i = 7; i >= 0; i--) outBits.push((byte >> i) & 1);
-        }
-        return outBits;
-      }
-
-      function createMatrix(text) {
-        const spec = pickSpec(new TextEncoder().encode(text).length);
-        const n = spec.size;
-        const grid = Array.from({ length: n }, () => Array(n).fill(null));
-        const reserved = Array.from({ length: n }, () => Array(n).fill(false));
-
-        const setModule = (r, c, val, isReserved = true) => {
-          if (r >= 0 && r < n && c >= 0 && c < n) {
-            grid[r][c] = val ? 1 : 0;
-            if (isReserved) reserved[r][c] = true;
-          }
-        };
-
-        const drawFinder = (topR, leftC) => {
-          for (let r = -1; r <= 7; r++) {
-            for (let c = -1; c <= 7; c++) {
-              const rr = topR + r;
-              const cc = leftC + c;
-              if (rr < 0 || rr >= n || cc < 0 || cc >= n) continue;
-              const inOuter = r === 0 || r === 6 || c === 0 || c === 6;
-              const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-              setModule(rr, cc, inOuter || inInner, true);
-            }
-          }
-        };
-
-        drawFinder(0, 0);
-        drawFinder(0, n - 7);
-        drawFinder(n - 7, 0);
-
-        // Alignment patterns for v2+
-        if (spec.align.length > 0) {
-          for (const r of spec.align) {
-            for (const c of spec.align) {
-              if (reserved[r][c]) continue;
-              for (let dr = -2; dr <= 2; dr++) {
-                for (let dc = -2; dc <= 2; dc++) {
-                  const isEdge = Math.abs(dr) === 2 || Math.abs(dc) === 2;
-                  const isCenter = dr === 0 && dc === 0;
-                  setModule(r + dr, c + dc, isEdge || isCenter, true);
-                }
-              }
-            }
-          }
-        }
-
-        // Timing patterns
-        for (let i = 8; i < n - 8; i++) {
-          if (!reserved[6][i]) setModule(6, i, i % 2 === 0, true);
-          if (!reserved[i][6]) setModule(i, 6, i % 2 === 0, true);
-        }
-
-        // Dark module
-        setModule(n - 8, 8, true, true);
-
-        // Reserve format info areas
-        for (let i = 0; i < 9; i++) {
-          if (i < n) {
-            reserved[8][i] = true;
-            reserved[i][8] = true;
-          }
-        }
-        for (let i = 0; i < 8; i++) {
-          reserved[8][n - 1 - i] = true;
-          reserved[n - 1 - i][8] = true;
-        }
-
-        // Place data bits in zig-zag order
-        const dataBits = buildCodewords(text, spec);
-        let bitIdx = 0;
-        let upward = true;
-
-        for (let col = n - 1; col > 0; col -= 2) {
-          if (col === 6) col = 5;
-          for (let count = 0; count < n; count++) {
-            const row = upward ? n - 1 - count : count;
-            for (const c of [col, col - 1]) {
-              if (!reserved[row][c]) {
-                const bit = bitIdx < dataBits.length ? dataBits[bitIdx++] : 0;
-                // Apply mask 0: (row + col) % 2 === 0
-                const masked = (row + c) % 2 === 0 ? bit ^ 1 : bit;
-                grid[row][c] = masked;
-              }
-            }
-          }
-          upward = !upward;
-        }
-
-        // Format string for EC level L (01) and mask 0 (000) -> 101 bits after BCH
-        // Precomputed format bits for L (01) + Mask 0 (000): 0x77c0 -> 15 bits: 111011111000100
-        const formatBits = [1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0];
-        const topLeftCoords = [
-          [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [7, 8], [8, 8],
-          [8, 7], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0]
-        ];
-        for (let i = 0; i < 15; i++) {
-          const [r, c] = topLeftCoords[i];
-          grid[r][c] = formatBits[i];
-        }
-        for (let i = 0; i < 8; i++) {
-          grid[8][n - 1 - i] = formatBits[i];
-        }
-        for (let i = 8; i < 15; i++) {
-          grid[n - 15 + i][8] = formatBits[i];
-        }
-
-        return grid;
-      }
-
-      function renderToCanvas(canvas, text) {
-        if (!canvas) return;
-        const matrix = createMatrix(text);
-        const count = matrix.length;
-        const quietZone = 2;
-        const totalModules = count + quietZone * 2;
-
-        const rect = canvas.getBoundingClientRect();
-        const cssSize = Math.max(140, Math.floor(rect.width || 192));
-        const dpr = window.devicePixelRatio || 1;
-
-        canvas.width = cssSize * dpr;
-        canvas.height = cssSize * dpr;
-
-        const ctx = canvas.getContext('2d');
-        ctx.save();
-        ctx.scale(dpr, dpr);
-
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, cssSize, cssSize);
-
-        const moduleSize = cssSize / totalModules;
-        ctx.fillStyle = '#111b21';
-
-        for (let r = 0; r < count; r++) {
-          for (let c = 0; c < count; c++) {
-            if (matrix[r][c] === 1) {
-              const xPos = (c + quietZone) * moduleSize;
-              const yPos = (r + quietZone) * moduleSize;
-              ctx.fillRect(
-                Math.floor(xPos),
-                Math.floor(yPos),
-                Math.ceil(moduleSize),
-                Math.ceil(moduleSize)
-              );
-            }
-          }
-        }
-        ctx.restore();
-      }
-
-      return { renderToCanvas };
-    })();
-
-    // ==================== APPLICATION STATE & CONFIG ====================
-    const STORAGE_KEYS = {
-      NICKNAME: 'pulsechat_nickname_v1',
-      LOBBY_ROOM: 'pulsechat_lobby_room_v1'
-    };
-
+    // ==================== CONFIGURATION & STATE ====================
     const CHUNK_SIZE = 262144; // 256 KB per chunk for fast pipelined media transfer
     const PEER_PREFIX = 'pulsechat_room_v2_';
+    const MAX_ROOM_SLOTS = 8;
 
     const EMOJIS = ['😀', '😂', '😍', '🥳', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😮', '😢', '📷', '🎵', '📎', '✅'];
 
@@ -753,15 +517,16 @@
       currentRoomCode: '',
       pendingRoomCodeAfterNick: '',
       peer: null,
+      slotIndex: 0,
       connections: new Map(), // peerId -> DataConnection
       discoveredPeers: new Set(),
       announceTimer: null,
       roomChannel: null,
-      signalingSocket: null,
+      signalingSockets: [],
+      relayRoomChannels: new Set(),
       reconnectTimer: null,
       isConnectedToPeer: false,
-      outboxQueue: [], // Queued JSON / binary payloads until peer connection opens
-      // Active outgoing & incoming file transfers keyed by fileId
+      outboxQueue: [],
       outgoingTransfers: new Map(),
       incomingTransfers: new Map()
     };
@@ -773,23 +538,27 @@
       lobbyNicknameLabel: document.getElementById('lobbyNicknameLabel'),
       editNicknameBtn: document.getElementById('editNicknameBtn'),
       lobbyRoomCodeDisplay: document.getElementById('lobbyRoomCodeDisplay'),
+      copyRoomCodeBtn: document.getElementById('copyRoomCodeBtn'),
+      copyCodeText: document.getElementById('copyCodeText'),
       regenerateCodeBtn: document.getElementById('regenerateCodeBtn'),
       lobbyQrCanvas: document.getElementById('lobbyQrCanvas'),
-      copyInviteLinkBtn: document.getElementById('copyInviteLinkBtn'),
-      copyInviteLabel: document.getElementById('copyInviteLabel'),
-      enterOwnRoomBtn: document.getElementById('enterOwnRoomBtn'),
+      lobbyInviteUrlHint: document.getElementById('lobbyInviteUrlHint'),
+      enterGeneratedRoomBtn: document.getElementById('enterGeneratedRoomBtn'),
       joinRoomForm: document.getElementById('joinRoomForm'),
-      joinCodeInput: document.getElementById('joinCodeInput'),
+      joinRoomInput: document.getElementById('joinRoomInput'),
+      joinRoomError: document.getElementById('joinRoomError'),
 
+      // Chat View
       leaveRoomBtn: document.getElementById('leaveRoomBtn'),
       activeRoomTitle: document.getElementById('activeRoomTitle'),
-      copyRoomCodeHeaderBtn: document.getElementById('copyRoomCodeHeaderBtn'),
-      connectionDot: document.getElementById('connectionDot'),
+      headerCopyCodeBtn: document.getElementById('headerCopyCodeBtn'),
+      connectionStatusDot: document.getElementById('connectionStatusDot'),
       connectionStatusText: document.getElementById('connectionStatusText'),
-      openQrModalBtn: document.getElementById('openQrModalBtn'),
-      chatNicknameBtn: document.getElementById('chatNicknameBtn'),
-      chatNicknameLabel: document.getElementById('chatNicknameLabel'),
+      openRoomQrBtn: document.getElementById('openRoomQrBtn'),
+      chatChangeNickBtn: document.getElementById('chatChangeNickBtn'),
+      chatNicknameBadge: document.getElementById('chatNicknameBadge'),
       messagesContainer: document.getElementById('messagesContainer'),
+      roomWelcomeBanner: document.getElementById('roomWelcomeBanner'),
       emojiToggleBtn: document.getElementById('emojiToggleBtn'),
       emojiBar: document.getElementById('emojiBar'),
       attachMediaBtn: document.getElementById('attachMediaBtn'),
@@ -797,55 +566,54 @@
       chatMessageForm: document.getElementById('chatMessageForm'),
       messageInput: document.getElementById('messageInput'),
 
+      // Nickname Modal
       nicknameModal: document.getElementById('nicknameModal'),
       nicknameForm: document.getElementById('nicknameForm'),
       nicknameInput: document.getElementById('nicknameInput'),
       nicknameError: document.getElementById('nicknameError'),
       cancelNicknameBtn: document.getElementById('cancelNicknameBtn'),
 
+      // QR Modal
       qrModal: document.getElementById('qrModal'),
       closeQrModalBtn: document.getElementById('closeQrModalBtn'),
+      modalRoomCodeTitle: document.getElementById('modalRoomCodeTitle'),
       modalQrCanvas: document.getElementById('modalQrCanvas'),
-      modalRoomCodeText: document.getElementById('modalRoomCodeText'),
       modalCopyLinkBtn: document.getElementById('modalCopyLinkBtn'),
+      modalDoneQrBtn: document.getElementById('modalDoneQrBtn'),
 
-      toastBanner: document.getElementById('toastBanner'),
-      toastMessage: document.getElementById('toastMessage')
+      // Toast
+      toastBanner: document.getElementById('toastBanner')
     };
 
-    // ==================== UTILITY FUNCTIONS ====================
+    // ==================== UTILITY HELPERS ====================
     function generateSixDigitCode() {
-      const array = new Uint32Array(1);
-      window.crypto.getRandomValues(array);
-      return String(100000 + (array[0] % 900000));
+      const num = Math.floor(100000 + Math.random() * 900000);
+      return String(num);
     }
 
-    function normalizeRoomCode(raw) {
-      const digits = String(raw || '').replace(/\D/g, '').slice(0, 6);
+    function sanitizeRoomCode(raw) {
+      const digits = String(raw || '').replace(/\D/g, '');
       return digits.length === 6 ? digits : '';
     }
 
-    function getRoomInviteUrl(code) {
-      const url = new URL(window.location.href);
-      url.searchParams.set('room', code);
-      return url.toString();
-    }
-
-    function formatTimeNow() {
-      return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    function formatTimeNow(date = new Date()) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
     function formatBytes(bytes) {
       if (!bytes || bytes <= 0) return '0 B';
       const units = ['B', 'KB', 'MB', 'GB'];
-      const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-      const val = bytes / Math.pow(1024, i);
-      return `${val >= 100 || i === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+      const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+      const val = bytes / Math.pow(1024, idx);
+      return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
     }
 
     function formatSpeed(bytesPerSec) {
-      if (!bytesPerSec || bytesPerSec <= 0) return '';
-      return `${formatBytes(bytesPerSec)}/s`;
+      if (!bytesPerSec || bytesPerSec <= 0) return '0 KB/s';
+      if (bytesPerSec >= 1024 * 1024) {
+        return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+      }
+      return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
     }
 
     function escapeHtml(str) {
@@ -859,71 +627,406 @@
 
     let toastTimeout = null;
     function showToast(msg) {
-      dom.toastMessage.textContent = msg;
+      dom.toastBanner.textContent = msg;
       dom.toastBanner.classList.remove('hidden');
       clearTimeout(toastTimeout);
       toastTimeout = setTimeout(() => {
         dom.toastBanner.classList.add('hidden');
-      }, 2400);
+      }, 2200);
     }
 
-    async function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
-      try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(text);
-          showToast(successMsg);
-          return;
-        }
-      } catch (_) {
-        // Fallback below
+    function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
+      } else {
+        fallbackCopy(text, successMsg);
       }
+    }
+
+    function fallbackCopy(text, successMsg) {
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand('copy');
+      try {
+        document.execCommand('copy');
+        showToast(successMsg);
+      } catch (_) {
+        showToast('Could not copy automatically');
+      }
       document.body.removeChild(ta);
-      showToast(successMsg);
     }
 
-    function updateNicknameUI() {
-      const display = state.nickname || 'Guest';
-      dom.lobbyNicknameLabel.textContent = display;
-      dom.chatNicknameLabel.textContent = display;
-    }
-
-    function setConnectionBadge(mode, text) {
-      dom.connectionStatusText.textContent = text;
-      dom.connectionDot.className = 'w-2 h-2 rounded-full shrink-0 ';
-      if (mode === 'connected') {
-        dom.connectionDot.className += 'bg-[#25d366]';
-      } else if (mode === 'error') {
-        dom.connectionDot.className += 'bg-red-400';
-      } else {
-        dom.connectionDot.className += 'bg-amber-300 animate-pulse';
+    function getRoomInviteUrl(roomCode) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', roomCode);
+        return url.toString();
+      } catch (_) {
+        return `?room=${encodeURIComponent(roomCode)}`;
       }
     }
 
-    function scrollMessagesToBottom() {
-      requestAnimationFrame(() => {
-        dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
-      });
+    // ==================== BUILT-IN QR CODE MATRIX GENERATOR ====================
+    const QRGenerator = (function () {
+      const GF_EXP = new Uint8Array(512);
+      const GF_LOG = new Uint8Array(256);
+      (function initGF() {
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          GF_EXP[i] = x;
+          GF_LOG[x] = i;
+          x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) {
+          GF_EXP[i] = GF_EXP[i - 255];
+        }
+      })();
+
+      function gfMul(a, b) {
+        if (a === 0 || b === 0) return 0;
+        return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+      }
+
+      function rsGeneratorPoly(ecLen) {
+        let poly = [1];
+        for (let i = 0; i < ecLen; i++) {
+          const next = new Array(poly.length + 1).fill(0);
+          const factor = GF_EXP[i];
+          for (let j = 0; j < poly.length; j++) {
+            next[j] ^= poly[j];
+            next[j + 1] ^= gfMul(poly[j], factor);
+          }
+          poly = next;
+        }
+        return poly;
+      }
+
+      function rsEncode(dataBytes, ecLen) {
+        const gen = rsGeneratorPoly(ecLen);
+        const ecc = new Array(ecLen).fill(0);
+        for (let i = 0; i < dataBytes.length; i++) {
+          const factor = dataBytes[i] ^ ecc[0];
+          ecc.shift();
+          ecc.push(0);
+          for (let j = 0; j < ecLen; j++) {
+            ecc[j] ^= gfMul(gen[j + 1], factor);
+          }
+        }
+        return ecc;
+      }
+
+      function chooseVersion(byteLen) {
+        const capacities = [
+          0,
+          17, 32, 53, 78, 106, 134, 154, 192, 230, 271,
+          321, 367, 425, 458, 520, 586, 644, 718, 792, 858
+        ];
+        for (let v = 1; v <= 20; v++) {
+          if (byteLen <= capacities[v] - 4) return v;
+        }
+        return 20;
+      }
+
+      function getTotalCodewords(version) {
+        const table = [
+          0,
+          26, 44, 70, 100, 134, 172, 196, 242, 292, 346,
+          404, 466, 532, 581, 655, 733, 815, 901, 991, 1085
+        ];
+        return table[version] || 1085;
+      }
+
+      function getEcCodewordsPerBlock(version) {
+        if (version <= 1) return 7;
+        if (version <= 3) return 10;
+        if (version <= 6) return 15;
+        if (version <= 10) return 20;
+        return 24;
+      }
+
+      function getNumBlocks(version) {
+        if (version <= 3) return 1;
+        if (version === 4 || version === 5) return 2;
+        if (version <= 7) return 4;
+        if (version <= 9) return 5;
+        if (version <= 12) return 6;
+        if (version <= 15) return 8;
+        return 10;
+      }
+
+      function buildCodewords(text) {
+        const encoder = new TextEncoder();
+        const rawBytes = encoder.encode(text);
+        const version = chooseVersion(rawBytes.length);
+        const totalCw = getTotalCodewords(version);
+        const numBlocks = getNumBlocks(version);
+        const ecPerBlock = getEcCodewordsPerBlock(version);
+        const dataCwTotal = totalCw - numBlocks * ecPerBlock;
+
+        const bits = [];
+        function pushBits(val, len) {
+          for (let i = len - 1; i >= 0; i--) {
+            bits.push((val >> i) & 1);
+          }
+        }
+
+        pushBits(0b0100, 4);
+        const countBits = version < 10 ? 8 : 16;
+        pushBits(rawBytes.length, countBits);
+        for (let i = 0; i < rawBytes.length; i++) {
+          pushBits(rawBytes[i], 8);
+        }
+
+        const maxDataBits = dataCwTotal * 8;
+        const terminator = Math.min(4, maxDataBits - bits.length);
+        if (terminator > 0) pushBits(0, terminator);
+        while (bits.length % 8 !== 0) bits.push(0);
+
+        const padBytes = [0xec, 0x11];
+        let padIdx = 0;
+        while (bits.length < maxDataBits) {
+          pushBits(padBytes[padIdx % 2], 8);
+          padIdx++;
+        }
+
+        const dataBytes = [];
+        for (let i = 0; i < dataCwTotal; i++) {
+          let b = 0;
+          for (let j = 0; j < 8; j++) {
+            b = (b << 1) | (bits[i * 8 + j] || 0);
+          }
+          dataBytes.push(b);
+        }
+
+        const blocks = [];
+        const baseLen = Math.floor(dataCwTotal / numBlocks);
+        const extra = dataCwTotal % numBlocks;
+        let offset = 0;
+        for (let b = 0; b < numBlocks; b++) {
+          const len = baseLen + (b < extra ? 1 : 0);
+          const slice = dataBytes.slice(offset, offset + len);
+          offset += len;
+          blocks.push({
+            data: slice,
+            ecc: rsEncode(slice, ecPerBlock)
+          });
+        }
+
+        const finalStream = [];
+        const maxDataLen = baseLen + (extra > 0 ? 1 : 0);
+        for (let i = 0; i < maxDataLen; i++) {
+          for (let b = 0; b < numBlocks; b++) {
+            if (i < blocks[b].data.length) finalStream.push(blocks[b].data[i]);
+          }
+        }
+        for (let i = 0; i < ecPerBlock; i++) {
+          for (let b = 0; b < numBlocks; b++) {
+            if (i < blocks[b].ecc.length) finalStream.push(blocks[b].ecc[i]);
+          }
+        }
+
+        return { version, codewords: finalStream };
+      }
+
+      function getAlignmentCenters(version) {
+        if (version === 1) return [];
+        const intervals = [
+          [], [],
+          [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
+          [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
+          [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66],
+          [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82], [6, 30, 58, 86]
+        ];
+        return intervals[version] || [];
+      }
+
+      function createMatrix(text) {
+        const { version, codewords } = buildCodewords(text);
+        const size = version * 4 + 17;
+        const grid = Array.from({ length: size }, () => new Array(size).fill(null));
+        const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
+
+        function setModule(r, c, dark, isReserved = true) {
+          if (r < 0 || c < 0 || r >= size || c >= size) return;
+          grid[r][c] = dark ? 1 : 0;
+          if (isReserved) reserved[r][c] = true;
+        }
+
+        function drawFinder(topR, leftC) {
+          for (let r = -1; r <= 7; r++) {
+            for (let c = -1; c <= 7; c++) {
+              const rr = topR + r;
+              const cc = leftC + c;
+              if (rr < 0 || cc < 0 || rr >= size || cc >= size) continue;
+              const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+              const border = r === 0 || r === 6 || c === 0 || c === 6;
+              const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+              setModule(rr, cc, inBox && (border || center), true);
+            }
+          }
+        }
+
+        drawFinder(0, 0);
+        drawFinder(0, size - 7);
+        drawFinder(size - 7, 0);
+
+        const centers = getAlignmentCenters(version);
+        for (let i = 0; i < centers.length; i++) {
+          for (let j = 0; j < centers.length; j++) {
+            const cr = centers[i];
+            const cc = centers[j];
+            if ((cr < 9 && cc < 9) || (cr < 9 && cc > size - 10) || (cr > size - 10 && cc < 9)) {
+              continue;
+            }
+            for (let dr = -2; dr <= 2; dr++) {
+              for (let dc = -2; dc <= 2; dc++) {
+                const isDark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+                setModule(cr + dr, cc + dc, isDark, true);
+              }
+            }
+          }
+        }
+
+        for (let i = 8; i < size - 8; i++) {
+          const dark = i % 2 === 0;
+          setModule(6, i, dark, true);
+          setModule(i, 6, dark, true);
+        }
+
+        setModule(size - 8, 8, true, true);
+
+        for (let i = 0; i < 9; i++) {
+          if (i < size) {
+            if (grid[8][i] === null) reserved[8][i] = true;
+            if (grid[i][8] === null) reserved[i][8] = true;
+          }
+        }
+        for (let i = 0; i < 8; i++) {
+          reserved[8][size - 1 - i] = true;
+          reserved[size - 1 - i][8] = true;
+        }
+
+        const bitStream = [];
+        for (const cw of codewords) {
+          for (let b = 7; b >= 0; b--) {
+            bitStream.push((cw >> b) & 1);
+          }
+        }
+
+        let bitIdx = 0;
+        let upward = true;
+        for (let col = size - 1; col >= 1; col -= 2) {
+          if (col === 6) col = 5;
+          for (let step = 0; step < size; step++) {
+            const row = upward ? size - 1 - step : step;
+            for (let cOffset = 0; cOffset <= 1; cOffset++) {
+              const c = col - cOffset;
+              if (!reserved[row][c] && grid[row][c] === null) {
+                const bit = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
+                const maskMatch = (row + c) % 2 === 0;
+                grid[row][c] = maskMatch ? (bit ^ 1) : bit;
+              }
+            }
+          }
+          upward = !upward;
+        }
+
+        const formatBits = [
+          1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0
+        ];
+        const coordsA = [
+          [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+          [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]
+        ];
+        for (let i = 0; i < 15; i++) {
+          const [r, c] = coordsA[i];
+          grid[r][c] = formatBits[i];
+        }
+        for (let i = 0; i < 8; i++) {
+          grid[size - 1 - i][8] = formatBits[i];
+        }
+        for (let i = 0; i < 7; i++) {
+          grid[8][size - 7 + i] = formatBits[8 + i];
+        }
+
+        return grid;
+      }
+
+      function renderToCanvas(canvas, text, targetPx = 188) {
+        if (!canvas) return;
+        try {
+          const matrix = createMatrix(text);
+          const modules = matrix.length;
+          const quietZone = 3;
+          const totalCells = modules + quietZone * 2;
+          const scale = Math.max(2, Math.floor(targetPx / totalCells));
+          const pixelSize = totalCells * scale;
+
+          const dpr = window.devicePixelRatio || 1;
+          canvas.width = pixelSize * dpr;
+          canvas.height = pixelSize * dpr;
+          canvas.style.width = `${pixelSize}px`;
+          canvas.style.height = `${pixelSize}px`;
+
+          const ctx = canvas.getContext('2d');
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, pixelSize, pixelSize);
+
+          ctx.fillStyle = '#111b21';
+          for (let r = 0; r < modules; r++) {
+            for (let c = 0; c < modules; c++) {
+              if (matrix[r][c] === 1) {
+                const x = (c + quietZone) * scale;
+                const y = (r + quietZone) * scale;
+                ctx.fillRect(x, y, scale, scale);
+              }
+            }
+          }
+        } catch (err) {
+          console.error('QR render error:', err);
+        }
+      }
+
+      return { renderToCanvas };
+    })();
+
+    // ==================== NICKNAME & VIEW MANAGEMENT ====================
+    function loadSavedNickname() {
+      try {
+        const saved = localStorage.getItem('pulsechat_nickname') || '';
+        state.nickname = saved.trim();
+      } catch (_) {
+        state.nickname = '';
+      }
+      updateNicknameUI();
     }
 
-    // ==================== NICKNAME POPUP MODAL ====================
-    function openNicknameModal(options = {}) {
-      const { pendingRoomCode = '', allowCancel = true } = options;
+    function saveNickname(nick) {
+      state.nickname = nick.trim();
+      try {
+        localStorage.setItem('pulsechat_nickname', state.nickname);
+      } catch (_) {}
+      updateNicknameUI();
+    }
+
+    function updateNicknameUI() {
+      const label = state.nickname || 'Set Nickname';
+      dom.lobbyNicknameLabel.textContent = label;
+      dom.chatNicknameBadge.textContent = state.nickname || 'Guest';
+    }
+
+    function openNicknameModal(pendingRoomCode = '') {
       state.pendingRoomCodeAfterNick = pendingRoomCode;
       dom.nicknameInput.value = state.nickname || '';
       dom.nicknameError.classList.add('hidden');
-      dom.cancelNicknameBtn.classList.toggle('hidden', !allowCancel);
       dom.nicknameModal.classList.remove('hidden');
-      setTimeout(() => {
-        dom.nicknameInput.focus();
-        dom.nicknameInput.select();
-      }, 50);
+      setTimeout(() => dom.nicknameInput.focus(), 40);
     }
 
     function closeNicknameModal() {
@@ -931,128 +1034,74 @@
       state.pendingRoomCodeAfterNick = '';
     }
 
-    dom.nicknameForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const cleaned = dom.nicknameInput.value.trim().slice(0, 24);
-      if (!cleaned) {
-        dom.nicknameError.classList.remove('hidden');
-        dom.nicknameInput.focus();
-        return;
-      }
-
-      const previousNick = state.nickname;
-      state.nickname = cleaned;
-      localStorage.setItem(STORAGE_KEYS.NICKNAME, cleaned);
-      updateNicknameUI();
-
-      const nextRoom = state.pendingRoomCodeAfterNick;
-      closeNicknameModal();
-
-      if (nextRoom) {
-        enterChatRoom(nextRoom);
-      } else if (state.currentRoomCode && previousNick && previousNick !== cleaned) {
-        broadcastJson({
-          type: 'system-notice',
-          text: `${previousNick} is now known as ${cleaned}`
-        });
-        appendSystemBanner(`${previousNick} is now known as ${cleaned}`);
-      }
-    });
-
-    dom.cancelNicknameBtn.addEventListener('click', () => {
-      closeNicknameModal();
-    });
-
-    dom.editNicknameBtn.addEventListener('click', () => {
-      openNicknameModal({ allowCancel: true });
-    });
-
-    dom.chatNicknameBtn.addEventListener('click', () => {
-      openNicknameModal({ allowCancel: true });
-    });
-
-    // ==================== LOBBY & QR CODE LOGIC ====================
-    function refreshLobbyRoom(forceNew = false) {
-      let code = state.lobbyRoomCode;
-      if (forceNew || !normalizeRoomCode(code)) {
-        code = generateSixDigitCode();
-        state.lobbyRoomCode = code;
-        localStorage.setItem(STORAGE_KEYS.LOBBY_ROOM, code);
-      }
+    function updateLobbyRoomUI(code) {
+      state.lobbyRoomCode = code;
       dom.lobbyRoomCodeDisplay.textContent = code;
       const inviteUrl = getRoomInviteUrl(code);
-      QRGenerator.renderToCanvas(dom.lobbyQrCanvas, inviteUrl);
+      dom.lobbyInviteUrlHint.textContent = inviteUrl;
+      const size = window.innerWidth < 640 ? 168 : 192;
+      QRGenerator.renderToCanvas(dom.lobbyQrCanvas, inviteUrl, size);
     }
 
-    dom.regenerateCodeBtn.addEventListener('click', () => {
-      refreshLobbyRoom(true);
-      showToast('Generated new 6-digit room code');
-    });
+    function enterRoom(roomCode) {
+      const validCode = sanitizeRoomCode(roomCode);
+      if (!validCode) {
+        showToast('Invalid 6-digit room code');
+        return;
+      }
 
-    dom.copyInviteLinkBtn.addEventListener('click', () => {
-      copyTextToClipboard(getRoomInviteUrl(state.lobbyRoomCode), 'Room invite link copied!');
-    });
-
-    dom.enterOwnRoomBtn.addEventListener('click', () => {
       if (!state.nickname) {
-        openNicknameModal({ pendingRoomCode: state.lobbyRoomCode, allowCancel: true });
+        openNicknameModal(validCode);
         return;
       }
-      enterChatRoom(state.lobbyRoomCode);
-    });
 
-    dom.joinRoomForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const code = normalizeRoomCode(dom.joinCodeInput.value);
-      if (!code) {
-        showToast('Please enter a valid 6-digit room code');
-        dom.joinCodeInput.focus();
-        return;
-      }
-      if (!state.nickname) {
-        openNicknameModal({ pendingRoomCode: code, allowCancel: true });
-        return;
-      }
-      enterChatRoom(code);
-    });
+      state.currentRoomCode = validCode;
+      dom.lobbyView.classList.add('hidden');
+      dom.chatView.classList.remove('hidden');
+      dom.activeRoomTitle.textContent = `Room ${validCode}`;
+      dom.roomWelcomeBanner.textContent = `Joined Room ${validCode} as ${state.nickname}. Share the 6-digit code or QR code to chat across devices.`;
 
-    // ==================== QR MODAL LOGIC ====================
-    function openQrModal(roomCode) {
-      const code = normalizeRoomCode(roomCode);
-      if (!code) return;
-      dom.modalRoomCodeText.textContent = code;
-      dom.qrModal.classList.remove('hidden');
-      requestAnimationFrame(() => {
-        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(code));
-      });
+      dom.messagesContainer.innerHTML = '';
+      const noticeWrapper = document.createElement('div');
+      noticeWrapper.className = 'flex justify-center';
+      noticeWrapper.innerHTML = `
+        <div class="bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]">
+          Joined Room <strong>${escapeHtml(validCode)}</strong> as <strong>${escapeHtml(state.nickname)}</strong>. Share the 6-digit code or QR code to chat across devices.
+        </div>
+      `;
+      dom.messagesContainer.appendChild(noticeWrapper);
+
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', validCode);
+        window.history.replaceState({}, '', url.toString());
+      } catch (_) {}
+
+      initPeerConnection(0);
+      setTimeout(() => dom.messageInput.focus(), 80);
     }
 
-    dom.openQrModalBtn.addEventListener('click', () => {
-      openQrModal(state.currentRoomCode);
-    });
+    function leaveRoom() {
+      cleanupPeerOnly();
+      state.currentRoomCode = '';
+      state.outboxQueue = [];
+      state.outgoingTransfers.clear();
+      state.incomingTransfers.clear();
 
-    dom.closeQrModalBtn.addEventListener('click', () => {
-      dom.qrModal.classList.add('hidden');
-    });
+      dom.chatView.classList.add('hidden');
+      dom.lobbyView.classList.remove('hidden');
+      updateLobbyRoomUI(state.lobbyRoomCode || generateSixDigitCode());
 
-    dom.qrModal.addEventListener('click', (e) => {
-      if (e.target === dom.qrModal) {
-        dom.qrModal.classList.add('hidden');
-      }
-    });
-
-    dom.modalCopyLinkBtn.addEventListener('click', () => {
-      copyTextToClipboard(getRoomInviteUrl(state.currentRoomCode), 'Room link copied!');
-    });
-
-    dom.copyRoomCodeHeaderBtn.addEventListener('click', () => {
-      copyTextToClipboard(state.currentRoomCode, `Room ${state.currentRoomCode} copied!`);
-    });
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('room');
+        window.history.replaceState({}, '', url.toString());
+      } catch (_) {}
+    }
 
     // ==================== MULTI-CHANNEL SIGNALING & P2P TRANSPORT ====================
-    function createPeerInstanceId() {
-      const rand = Math.random().toString(36).slice(2, 8);
-      return `${PEER_PREFIX}${state.currentRoomCode}_${rand}`;
+    function getRoomSlotPeerId(roomCode, slot) {
+      return `${PEER_PREFIX}${roomCode}_slot${slot}`;
     }
 
     function sendSignalEnvelope(payload) {
@@ -1064,37 +1113,89 @@
         ts: Date.now()
       };
 
-      // 1. Same-device / same-browser-context instant BroadcastChannel
       if (state.roomChannel) {
         try {
           state.roomChannel.postMessage(envelope);
         } catch (_) {}
       }
 
-      // 2. Public WebSocket signaling relay fallback for cross-device room discovery
-      if (state.signalingSocket && state.signalingSocket.readyState === WebSocket.OPEN) {
-        try {
-          state.signalingSocket.send(JSON.stringify({
-            type: 'signal',
-            channel: `pulsechat_v2_${state.currentRoomCode}`,
-            payload: envelope
-          }));
-        } catch (_) {}
+      for (const ws of state.signalingSockets) {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify({
+              type: 'signal',
+              channel: `pulsechat_v2_${state.currentRoomCode}`,
+              payload: envelope
+            }));
+          } catch (_) {}
+        }
+      }
+    }
+
+    function sendRoomDataPayload(obj, queueIfDisconnected = true) {
+      const openConns = getOpenConnections();
+      let sentViaDirectP2P = false;
+
+      if (openConns.length > 0) {
+        for (const conn of openConns) {
+          try {
+            conn.send(obj);
+            sentViaDirectP2P = true;
+          } catch (err) {
+            console.error('Send error:', err);
+          }
+        }
+      }
+
+      let sentViaRelay = false;
+      if (!sentViaDirectP2P && state.currentRoomCode) {
+        const senderId = state.peer ? state.peer.id : `guest_${state.nickname}`;
+        const relayPacket = JSON.stringify({
+          type: 'pulsechat-room-msg',
+          roomCode: state.currentRoomCode,
+          senderId,
+          payload: obj
+        });
+
+        for (const ws of state.signalingSockets) {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(relayPacket);
+              sentViaRelay = true;
+            } catch (_) {}
+          }
+        }
+      }
+
+      if (!sentViaDirectP2P && !sentViaRelay && queueIfDisconnected) {
+        state.outboxQueue.push(obj);
       }
     }
 
     function handleIncomingSignal(envelope) {
       if (!envelope || envelope.roomCode !== state.currentRoomCode) return;
-      if (!state.peer || !state.peer.id || envelope.fromPeerId === state.peer.id) return;
+      const myId = state.peer ? state.peer.id : '';
+      if (myId && envelope.fromPeerId === myId) return;
       if (!envelope.fromPeerId || !envelope.fromPeerId.startsWith(`${PEER_PREFIX}${state.currentRoomCode}_`)) return;
 
       if (envelope.type === 'announce' || envelope.type === 'offer-connect') {
         state.discoveredPeers.add(envelope.fromPeerId);
-        // Deterministically initiate connection so both peers don't race redundantly
-        if (state.peer.id < envelope.fromPeerId && !state.connections.has(envelope.fromPeerId)) {
+        if (myId && myId < envelope.fromPeerId && !state.connections.has(envelope.fromPeerId)) {
           connectToPeer(envelope.fromPeerId);
         } else if (envelope.type === 'announce') {
           sendSignalEnvelope({ type: 'offer-connect', targetPeerId: envelope.fromPeerId });
+        }
+      }
+    }
+
+    function probeDeterministicRoomSlots() {
+      if (!state.currentRoomCode || !state.peer || state.peer.destroyed) return;
+      const myId = state.peer.id;
+      for (let slot = 0; slot < MAX_ROOM_SLOTS; slot++) {
+        const candidateId = getRoomSlotPeerId(state.currentRoomCode, slot);
+        if (candidateId === myId) continue;
+        if (!state.connections.has(candidateId) && myId < candidateId) {
+          connectToPeer(candidateId);
         }
       }
     }
@@ -1107,55 +1208,69 @@
         } catch (_) {}
       }
 
-      // Lightweight public WebSocket signaling mirror so devices on different networks find each other quickly
-      try {
-        const ws = new WebSocket('wss://socketsbay.com/wss/v2/1/demo/');
-        state.signalingSocket = ws;
+      const wsEndpoints = [
+        'wss://socketsbay.com/wss/v2/1/demo/',
+        'wss://free.blr2.piesocket.com/v3/1?api_key=demo&notify_self=0'
+      ];
 
-        ws.addEventListener('open', () => {
-          sendSignalEnvelope({ type: 'announce' });
-        });
+      for (const endpoint of wsEndpoints) {
+        try {
+          const ws = new WebSocket(endpoint);
+          state.signalingSockets.push(ws);
 
-        ws.addEventListener('message', (ev) => {
-          try {
-            const parsed = JSON.parse(ev.data);
-            if (parsed && parsed.type === 'signal' && parsed.channel === `pulsechat_v2_${state.currentRoomCode}`) {
-              handleIncomingSignal(parsed.payload);
-            } else if (parsed && parsed.roomCode === state.currentRoomCode) {
-              handleIncomingSignal(parsed);
-            }
-          } catch (_) {}
-        });
+          ws.addEventListener('open', () => {
+            sendSignalEnvelope({ type: 'announce' });
+            flushOutboxQueue();
+          });
 
-        ws.addEventListener('close', () => {
-          if (state.signalingSocket === ws) {
-            state.signalingSocket = null;
-          }
-        });
+          ws.addEventListener('message', (ev) => {
+            try {
+              const parsed = JSON.parse(ev.data);
+              if (!parsed) return;
 
-        ws.addEventListener('error', () => {
-          // PeerJS cloud signaling + BroadcastChannel remain active
-        });
-      } catch (_) {}
-    }
+              if (parsed.type === 'pulsechat-room-msg' && parsed.roomCode === state.currentRoomCode) {
+                const myId = state.peer ? state.peer.id : '';
+                if (parsed.senderId && myId && parsed.senderId === myId) return;
+                state.relayRoomChannels.add(endpoint);
+                refreshConnectionStatus();
+                handleIncomingData(parsed.senderId || 'relay-peer', parsed.payload);
+                return;
+              }
 
-    function flushOutboxQueue() {
-      const openConns = getOpenConnections();
-      if (!openConns.length || !state.outboxQueue.length) return;
+              if (parsed.type === 'signal' && parsed.channel === `pulsechat_v2_${state.currentRoomCode}`) {
+                handleIncomingSignal(parsed.payload);
+              } else if (parsed.roomCode === state.currentRoomCode) {
+                handleIncomingSignal(parsed);
+              }
+            } catch (_) {}
+          });
 
-      const pending = state.outboxQueue.splice(0, state.outboxQueue.length);
-      for (const item of pending) {
-        for (const conn of openConns) {
-          try {
-            conn.send(item);
-          } catch (err) {
-            console.error('Failed flushing queued item:', err);
-          }
-        }
+          ws.addEventListener('close', () => {
+            state.signalingSockets = state.signalingSockets.filter((item) => item !== ws);
+            state.relayRoomChannels.delete(endpoint);
+            refreshConnectionStatus();
+          });
+
+          ws.addEventListener('error', () => {
+            state.relayRoomChannels.delete(endpoint);
+          });
+        } catch (_) {}
       }
     }
 
-    function initPeerConnection() {
+    function flushOutboxQueue() {
+      if (!state.outboxQueue.length) return;
+      const openConns = getOpenConnections();
+      const hasOpenWs = state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
+      if (!openConns.length && !hasOpenWs) return;
+
+      const pending = state.outboxQueue.splice(0, state.outboxQueue.length);
+      for (const item of pending) {
+        sendRoomDataPayload(item, false);
+      }
+    }
+
+    function initPeerConnection(slotOverride = 0) {
       cleanupPeerOnly();
 
       if (typeof Peer === 'undefined') {
@@ -1163,8 +1278,9 @@
         return;
       }
 
+      state.slotIndex = slotOverride;
       setConnectionBadge('connecting', 'Connecting room signaling...');
-      const myPeerId = createPeerInstanceId();
+      const myPeerId = getRoomSlotPeerId(state.currentRoomCode, state.slotIndex);
 
       const peer = new Peer(myPeerId, {
         debug: 0,
@@ -1174,6 +1290,7 @@
             { urls: 'stun:stun1.l.google.com:19302' },
             { urls: 'stun:stun2.l.google.com:19302' },
             { urls: 'stun:stun3.l.google.com:19302' },
+            { urls: 'stun:stun4.l.google.com:19302' },
             { urls: 'stun:global.stun.twilio.com:3478' }
           ]
         }
@@ -1183,19 +1300,21 @@
       setupSignalingChannels();
 
       peer.on('open', () => {
-        setConnectionBadge('connecting', 'Room ready — waiting for friend...');
+        refreshConnectionStatus();
         sendSignalEnvelope({ type: 'announce' });
+        probeDeterministicRoomSlots();
 
         clearInterval(state.announceTimer);
         state.announceTimer = setInterval(() => {
           if (!state.currentRoomCode || !state.peer || state.peer.destroyed) return;
           sendSignalEnvelope({ type: 'announce' });
+          probeDeterministicRoomSlots();
           for (const remoteId of state.discoveredPeers) {
             if (!state.connections.has(remoteId) && state.peer.id < remoteId) {
               connectToPeer(remoteId);
             }
           }
-        }, 2500);
+        }, 2000);
       });
 
       peer.on('connection', (conn) => {
@@ -1205,95 +1324,120 @@
 
       peer.on('disconnected', () => {
         if (!state.currentRoomCode) return;
-        setConnectionBadge('connecting', 'Reconnecting signaling...');
+        refreshConnectionStatus();
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => {
           if (state.peer && !state.peer.destroyed && state.peer.disconnected) {
             try {
               state.peer.reconnect();
             } catch (_) {
-              initPeerConnection();
+              initPeerConnection(state.slotIndex);
             }
           }
         }, 1200);
       });
 
       peer.on('error', (err) => {
-        console.warn('Peer event:', err && err.type ? err.type : err);
-        if (err && err.type === 'unavailable-id') {
-          initPeerConnection();
+        const errType = err && err.type ? err.type : '';
+        if (errType === 'unavailable-id') {
+          const nextSlot = (state.slotIndex + 1) % MAX_ROOM_SLOTS;
+          initPeerConnection(nextSlot);
           return;
         }
-        if (err && (err.type === 'peer-unavailable' || err.type === 'network' || err.type === 'socket-error')) {
-          if (state.connections.size === 0) {
-            setConnectionBadge('connecting', 'Searching for peer in room...');
-          }
+        if (errType === 'peer-unavailable') {
+          return;
         }
+        refreshConnectionStatus();
       });
     }
 
-    function connectToPeer(remotePeerId) {
-      if (!state.peer || state.peer.destroyed || !remotePeerId || remotePeerId === state.peer.id) return;
-      if (state.connections.has(remotePeerId)) return;
+    function connectToPeer(targetPeerId) {
+      if (!state.peer || state.peer.destroyed || targetPeerId === state.peer.id) return;
+      if (state.connections.has(targetPeerId)) return;
 
       try {
-        const conn = state.peer.connect(remotePeerId, {
+        const conn = state.peer.connect(targetPeerId, {
           reliable: true,
-          serialization: 'binary'
+          serialization: 'raw'
         });
         if (conn) {
           attachDataConnection(conn);
         }
-      } catch (err) {
-        console.warn('Error connecting to peer:', err);
-      }
+      } catch (_) {}
     }
 
     function attachDataConnection(conn) {
       if (!conn || !conn.peer) return;
+      const existing = state.connections.get(conn.peer);
+      if (existing && existing.open) return;
+
       state.connections.set(conn.peer, conn);
 
       conn.on('open', () => {
         refreshConnectionStatus();
+        flushOutboxQueue();
         try {
           conn.send({
-            type: 'hello',
-            nickname: state.nickname
+            type: 'peer-hello',
+            nickname: state.nickname,
+            time: formatTimeNow()
           });
         } catch (_) {}
-        flushOutboxQueue();
       });
 
-      conn.on('data', (data) => {
-        handleIncomingData(conn.peer, data);
+      conn.on('data', (rawData) => {
+        handleIncomingData(conn.peer, rawData);
       });
 
       conn.on('close', () => {
-        state.connections.delete(conn.peer);
+        if (state.connections.get(conn.peer) === conn) {
+          state.connections.delete(conn.peer);
+        }
         refreshConnectionStatus();
       });
 
       conn.on('error', () => {
-        state.connections.delete(conn.peer);
+        if (state.connections.get(conn.peer) === conn) {
+          state.connections.delete(conn.peer);
+        }
         refreshConnectionStatus();
       });
     }
 
     function getOpenConnections() {
-      const open = [];
-      for (const conn of state.connections.values()) {
+      const list = [];
+      for (const [peerId, conn] of state.connections.entries()) {
         if (conn && conn.open) {
-          open.push(conn);
+          list.push(conn);
+        } else if (conn && !conn.open && conn._channel && conn._channel.readyState === 'closed') {
+          state.connections.delete(peerId);
         }
       }
-      return open;
+      return list;
+    }
+
+    function setConnectionBadge(mode, text) {
+      dom.connectionStatusText.textContent = text;
+      dom.connectionStatusDot.className = 'w-2 h-2 rounded-full shrink-0 ';
+      if (mode === 'connected') {
+        dom.connectionStatusDot.className += 'bg-[#4ade80]';
+      } else if (mode === 'error') {
+        dom.connectionStatusDot.className += 'bg-red-400';
+      } else {
+        dom.connectionStatusDot.className += 'bg-amber-300 animate-pulse';
+      }
     }
 
     function refreshConnectionStatus() {
       const openCount = getOpenConnections().length;
+      const hasRelayChannel = state.relayRoomChannels.size > 0 ||
+        state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
+
       state.isConnectedToPeer = openCount > 0;
       if (openCount > 0) {
         setConnectionBadge('connected', openCount === 1 ? 'Connected (1 peer)' : `Connected (${openCount} peers)`);
+      } else if (hasRelayChannel) {
+        setConnectionBadge('connected', 'Room active • Ready to chat');
       } else if (state.peer && !state.peer.destroyed) {
         setConnectionBadge('connecting', 'Waiting for other device...');
       } else {
@@ -1302,18 +1446,7 @@
     }
 
     function broadcastJson(obj, queueIfDisconnected = true) {
-      const openConns = getOpenConnections();
-      if (openConns.length > 0) {
-        for (const conn of openConns) {
-          try {
-            conn.send(obj);
-          } catch (err) {
-            console.error('Send error:', err);
-          }
-        }
-      } else if (queueIfDisconnected) {
-        state.outboxQueue.push(obj);
-      }
+      sendRoomDataPayload(obj, queueIfDisconnected);
     }
 
     function cleanupPeerOnly() {
@@ -1329,12 +1462,13 @@
         state.roomChannel = null;
       }
 
-      if (state.signalingSocket) {
+      for (const ws of state.signalingSockets) {
         try {
-          state.signalingSocket.close();
+          ws.close();
         } catch (_) {}
-        state.signalingSocket = null;
       }
+      state.signalingSockets = [];
+      state.relayRoomChannels.clear();
 
       for (const conn of state.connections.values()) {
         try {
@@ -1353,94 +1487,38 @@
       }
     }
 
-    function cleanupPeer() {
-      cleanupPeerOnly();
-      for (const t of state.outgoingTransfers.values()) {
-        t.cancelled = true;
-      }
-      state.outgoingTransfers.clear();
-
-      for (const t of state.incomingTransfers.values()) {
-        t.cancelled = true;
-      }
-      state.incomingTransfers.clear();
-    }
-
-    // ==================== ENTER & LEAVE ROOM ====================
-    function enterChatRoom(roomCode) {
-      const code = normalizeRoomCode(roomCode);
-      if (!code) return;
-
-      state.currentRoomCode = code;
-      state.outboxQueue = [];
-      updateNicknameUI();
-
-      // Update URL query string without reloading page
-      const url = new URL(window.location.href);
-      url.searchParams.set('room', code);
-      window.history.replaceState({}, '', url.toString());
-
-      dom.activeRoomTitle.textContent = `Room ${code}`;
-      dom.messagesContainer.innerHTML = '';
-      appendSystemBanner(`Joined Room ${code} as ${state.nickname}. Share the 6-digit code or QR code to chat across devices.`);
-
-      dom.lobbyView.classList.add('hidden');
-      dom.chatView.classList.remove('hidden');
-
-      initPeerConnection();
-      dom.messageInput.focus();
-    }
-
-    function leaveChatRoom() {
-      cleanupPeer();
-      state.currentRoomCode = '';
-      state.outboxQueue = [];
-
-      const url = new URL(window.location.href);
-      url.searchParams.delete('room');
-      window.history.replaceState({}, '', url.toString());
-
-      dom.chatView.classList.add('hidden');
-      dom.lobbyView.classList.remove('hidden');
-      refreshLobbyRoom(false);
-    }
-
-    dom.leaveRoomBtn.addEventListener('click', leaveChatRoom);
-
-    // ==================== CHAT MESSAGES RENDERING ====================
-    function appendSystemBanner(text) {
-      const wrap = document.createElement('div');
-      wrap.className = 'flex justify-center my-1';
-      wrap.innerHTML = `
-        <div class="bg-[#fff3c4] text-[#54656f] text-[11px] sm:text-xs px-3.5 py-1.5 rounded-lg shadow-xs max-w-md text-center border border-black/5">
+    // ==================== CHAT MESSAGES & TIMESTAMPS ====================
+    function appendSystemNotice(text) {
+      const row = document.createElement('div');
+      row.className = 'flex justify-center';
+      row.innerHTML = `
+        <div class="bg-white/90 text-[#54656f] text-xs px-3 py-1.5 rounded-xl shadow-2xs border border-black/5 max-w-md text-center">
           ${escapeHtml(text)}
         </div>
       `;
-      dom.messagesContainer.appendChild(wrap);
+      dom.messagesContainer.appendChild(row);
       scrollMessagesToBottom();
     }
 
     function appendTextBubble({ senderNick, text, time, outgoing }) {
       const row = document.createElement('div');
-      row.className = `flex ${outgoing ? 'justify-end' : 'justify-start'} animate-pop-in`;
+      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
 
       const bubble = document.createElement('div');
-      bubble.className = `max-w-[82%] sm:max-w-[68%] rounded-2xl px-3.5 py-2 shadow-xs border border-black/5 ${
+      bubble.className = `relative max-w-[84%] sm:max-w-[65%] rounded-2xl px-3.5 py-2 shadow-2xs border ${
         outgoing
-          ? 'bg-[#d9fdd3] text-[#111b21] rounded-tr-sm'
-          : 'bg-white text-[#111b21] rounded-tl-sm'
+          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
+          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
       }`;
 
       const senderHtml = outgoing
         ? ''
-        : `<div class="text-[11px] font-bold text-[#008069] mb-0.5 truncate">${escapeHtml(senderNick || 'Friend')}</div>`;
+        : `<div class="text-[11px] font-bold text-[#008069] mb-0.5">${escapeHtml(senderNick || 'Peer')}</div>`;
 
       bubble.innerHTML = `
         ${senderHtml}
-        <div class="flex items-end gap-2.5 flex-wrap">
-          <p class="text-sm sm:text-[15px] whitespace-pre-wrap break-words leading-snug flex-1 min-w-[60px]">${escapeHtml(text)}</p>
-          <span class="text-[10px] text-[#667781] shrink-0 ml-auto select-none">${escapeHtml(time)}</span>
-        </div>
+        <div class="text-sm whitespace-pre-wrap break-words pr-12">${escapeHtml(text)}</div>
+        <span class="float-right text-[10px] text-[#667781] -mt-2 ml-2 select-none">${escapeHtml(time)}</span>
       `;
 
       row.appendChild(bubble);
@@ -1448,29 +1526,481 @@
       scrollMessagesToBottom();
     }
 
-    // Send text message
-    dom.chatMessageForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      sendCurrentTextMessage();
-    });
+    function scrollMessagesToBottom() {
+      requestAnimationFrame(() => {
+        dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
+      });
+    }
 
-    dom.messageInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendCurrentTextMessage();
+    // ==================== MEDIA TRANSFER WITH % PROGRESS, SPEED, CANCEL & DOWNLOAD ====================
+    function createMediaTransferCard({ fileId, fileName, fileSize, mimeType, senderNick, time, outgoing, onCancelClick }) {
+      const row = document.createElement('div');
+      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
+      row.id = `transfer-row-${fileId}`;
+
+      const bubble = document.createElement('div');
+      bubble.className = `w-full max-w-[88%] sm:max-w-[380px] rounded-2xl p-3 shadow-2xs border ${
+        outgoing
+          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
+          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
+      }`;
+
+      const senderHeader = outgoing
+        ? `<div class="flex items-center justify-between gap-2 mb-1.5">
+             <span class="text-[11px] font-bold text-[#005c4b]">You</span>
+             <span class="text-[10px] text-[#667781]">${escapeHtml(time)}</span>
+           </div>`
+        : `<div class="flex items-center justify-between gap-2 mb-1.5">
+             <span class="text-[11px] font-bold text-[#008069] truncate">${escapeHtml(senderNick || 'Peer')}</span>
+             <span class="text-[10px] text-[#667781] shrink-0">${escapeHtml(time)}</span>
+           </div>`;
+
+      bubble.innerHTML = `
+        ${senderHeader}
+        <div class="flex items-center gap-2.5 bg-black/[0.04] rounded-xl p-2.5">
+          <div class="w-9 h-9 rounded-xl bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="text-xs sm:text-sm font-semibold text-[#111b21] truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>
+            <p class="text-[11px] text-[#667781]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</p>
+          </div>
+        </div>
+
+        <!-- Loading Progress + Percentage + Speed + Cancel Button -->
+        <div id="progress-box-${fileId}" class="mt-2.5 space-y-1.5">
+          <div class="flex items-center justify-between text-xs font-medium">
+            <span id="progress-label-${fileId}" class="text-[#3b4a54]">${outgoing ? 'Sending...' : 'Receiving...'}</span>
+            <div class="flex items-center gap-2">
+              <span id="speed-text-${fileId}" class="text-[11px] text-[#667781]">0 KB/s</span>
+              <span id="percent-text-${fileId}" class="font-bold text-[#008069]">0%</span>
+            </div>
+          </div>
+          <div class="w-full h-2.5 bg-black/10 rounded-full overflow-hidden">
+            <div id="progress-bar-${fileId}" class="h-full bg-[#00a884] rounded-full transition-all duration-150" style="width: 0%"></div>
+          </div>
+          <div class="flex justify-end pt-0.5">
+            <button
+              id="cancel-btn-${fileId}"
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition cursor-pointer"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              <span>Cancel</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Media Preview + Download Button (shown on completion) -->
+        <div id="completed-box-${fileId}" class="hidden mt-2.5 space-y-2"></div>
+      `;
+
+      row.appendChild(bubble);
+      dom.messagesContainer.appendChild(row);
+      scrollMessagesToBottom();
+
+      const cancelBtn = bubble.querySelector(`#cancel-btn-${fileId}`);
+      if (cancelBtn && typeof onCancelClick === 'function') {
+        cancelBtn.addEventListener('click', onCancelClick);
       }
-    });
 
-    dom.messageInput.addEventListener('input', () => {
-      dom.messageInput.style.height = 'auto';
-      dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 128)}px`;
-    });
+      return {
+        setProgress(pct, speedText = '', customLabel = '') {
+          const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+          const bar = bubble.querySelector(`#progress-bar-${fileId}`);
+          const labelEl = bubble.querySelector(`#percent-text-${fileId}`);
+          const speedEl = bubble.querySelector(`#speed-text-${fileId}`);
+          const statusLbl = bubble.querySelector(`#progress-label-${fileId}`);
+          if (bar) bar.style.width = `${clamped}%`;
+          if (labelEl) labelEl.textContent = `${clamped}%`;
+          if (speedEl && speedText) speedEl.textContent = speedText;
+          if (statusLbl && customLabel) statusLbl.textContent = customLabel;
+        },
+        markCancelled(reasonText = 'Transfer cancelled') {
+          const progBox = bubble.querySelector(`#progress-box-${fileId}`);
+          const compBox = bubble.querySelector(`#completed-box-${fileId}`);
+          if (progBox) progBox.classList.add('hidden');
+          if (compBox) {
+            compBox.classList.remove('hidden');
+            compBox.innerHTML = `
+              <div class="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                ${escapeHtml(reasonText)}
+              </div>
+            `;
+          }
+          scrollMessagesToBottom();
+        },
+        markCompleted(blob, downloadName, mime) {
+          const progBox = bubble.querySelector(`#progress-box-${fileId}`);
+          const compBox = bubble.querySelector(`#completed-box-${fileId}`);
+          if (progBox) progBox.classList.add('hidden');
+          if (!compBox) return;
+          compBox.classList.remove('hidden');
+          compBox.innerHTML = '';
+
+          const previewWrap = document.createElement('div');
+          renderMediaPreviewInto(previewWrap, blob, mime, downloadName);
+          if (previewWrap.childNodes.length > 0) {
+            compBox.appendChild(previewWrap);
+          }
+
+          const dlBtn = document.createElement('button');
+          dlBtn.type = 'button';
+          dlBtn.className = 'w-full py-2 px-3 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold shadow-2xs transition flex items-center justify-center gap-2 cursor-pointer';
+          dlBtn.innerHTML = `
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            <span>Download to Device</span>
+          `;
+          dlBtn.addEventListener('click', () => {
+            triggerBlobDownload(blob, downloadName);
+            showToast(`Downloading ${downloadName}`);
+          });
+          compBox.appendChild(dlBtn);
+
+          scrollMessagesToBottom();
+        }
+      };
+    }
+
+    function renderMediaPreviewInto(container, blobOrFile, mimeType, fileName) {
+      const type = String(mimeType || blobOrFile.type || '').toLowerCase();
+      const url = URL.createObjectURL(blobOrFile);
+
+      if (type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = fileName || 'Shared image';
+        img.className = 'w-full max-h-60 object-cover rounded-xl border border-black/10';
+        container.appendChild(img);
+      } else if (type.startsWith('video/')) {
+        const video = document.createElement('video');
+        video.src = url;
+        video.controls = true;
+        video.playsInline = true;
+        video.className = 'w-full max-h-64 rounded-xl border border-black/10 bg-black';
+        container.appendChild(video);
+      } else if (type.startsWith('audio/')) {
+        const audio = document.createElement('audio');
+        audio.src = url;
+        audio.controls = true;
+        audio.className = 'w-full mt-1';
+        container.appendChild(audio);
+      }
+    }
+
+    function triggerBlobDownload(blob, fileName) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || 'downloaded-media';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+
+    async function sendFileToRoom(file) {
+      if (!file) return;
+
+      const fileId = `f_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const time = formatTimeNow();
+      const startTime = performance.now();
+
+      const transferState = {
+        fileId,
+        cancelled: false,
+        ui: null
+      };
+
+      transferState.ui = createMediaTransferCard({
+        fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        senderNick: state.nickname,
+        time,
+        outgoing: true,
+        onCancelClick: () => {
+          transferState.cancelled = true;
+          broadcastJson({ type: 'file-cancel', fileId });
+          transferState.ui.markCancelled('You cancelled sending this file');
+        }
+      });
+
+      state.outgoingTransfers.set(fileId, transferState);
+
+      broadcastJson({
+        type: 'file-meta',
+        fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        totalChunks,
+        senderNick: state.nickname,
+        time
+      });
+
+      let sentBytes = 0;
+
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        if (transferState.cancelled) {
+          state.outgoingTransfers.delete(fileId);
+          return;
+        }
+
+        const start = chunkIndex * CHUNK_SIZE;
+        const end = Math.min(file.size, start + CHUNK_SIZE);
+        const arrayBuffer = await file.slice(start, end).arrayBuffer();
+
+        if (transferState.cancelled) {
+          state.outgoingTransfers.delete(fileId);
+          return;
+        }
+
+        const openConns = getOpenConnections();
+        let sentToAtLeastOne = false;
+
+        for (const conn of openConns) {
+          try {
+            const dc = conn._channel;
+            if (dc && dc.bufferedAmount > 4 * 1024 * 1024) {
+              await new Promise((resolve) => {
+                const checkBuf = setInterval(() => {
+                  if (transferState.cancelled || !dc || dc.bufferedAmount <= 1024 * 1024) {
+                    clearInterval(checkBuf);
+                    resolve();
+                  }
+                }, 25);
+              });
+            }
+            if (transferState.cancelled) break;
+
+            conn.send({
+              type: 'file-chunk-bin',
+              fileId,
+              chunkIndex,
+              totalChunks,
+              data: arrayBuffer
+            });
+            sentToAtLeastOne = true;
+          } catch (_) {}
+        }
+
+        if (!sentToAtLeastOne && !transferState.cancelled) {
+          const bytes = new Uint8Array(arrayBuffer);
+          let binary = '';
+          const step = 0x8000;
+          for (let i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+          }
+          const b64 = btoa(binary);
+          const relayPacket = JSON.stringify({
+            type: 'pulsechat-room-msg',
+            roomCode: state.currentRoomCode,
+            senderId: state.peer ? state.peer.id : `guest_${state.nickname}`,
+            payload: {
+              type: 'file-chunk-b64',
+              fileId,
+              chunkIndex,
+              totalChunks,
+              dataB64: b64
+            }
+          });
+
+          for (const ws of state.signalingSockets) {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(relayPacket);
+                sentToAtLeastOne = true;
+              } catch (_) {}
+            }
+          }
+        }
+
+        sentBytes += arrayBuffer.byteLength;
+        const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+        const speedStr = formatSpeed(sentBytes / elapsedSec);
+        const pct = file.size > 0 ? (sentBytes / file.size) * 100 : 100;
+        transferState.ui.setProgress(pct, speedStr, 'Sending...');
+
+        if (chunkIndex % 4 === 3) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      if (!transferState.cancelled) {
+        const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+        transferState.ui.setProgress(100, formatSpeed(file.size / elapsedSec), 'Sent');
+        transferState.ui.markCompleted(file, file.name, file.type || 'application/octet-stream');
+        state.outgoingTransfers.delete(fileId);
+      }
+    }
+
+    function handleIncomingData(senderPeerId, payload) {
+      if (!payload || typeof payload !== 'object') return;
+
+      if (payload.type === 'peer-hello') {
+        refreshConnectionStatus();
+        return;
+      }
+
+      if (payload.type === 'chat-text') {
+        const text = String(payload.text || '').trim();
+        if (!text) return;
+        appendTextBubble({
+          senderNick: payload.senderNick || 'Peer',
+          text,
+          time: payload.time || formatTimeNow(),
+          outgoing: false
+        });
+        return;
+      }
+
+      if (payload.type === 'file-meta') {
+        const fileId = payload.fileId;
+        if (!fileId || state.incomingTransfers.has(fileId)) return;
+
+        const incoming = {
+          fileId,
+          fileName: payload.fileName || 'shared-file',
+          fileSize: Number(payload.fileSize) || 0,
+          mimeType: payload.mimeType || 'application/octet-stream',
+          totalChunks: Math.max(1, Number(payload.totalChunks) || 1),
+          chunks: new Array(Math.max(1, Number(payload.totalChunks) || 1)).fill(null),
+          receivedChunksCount: 0,
+          receivedBytes: 0,
+          startTime: performance.now(),
+          cancelled: false,
+          ui: null
+        };
+
+        incoming.ui = createMediaTransferCard({
+          fileId,
+          fileName: incoming.fileName,
+          fileSize: incoming.fileSize,
+          mimeType: incoming.mimeType,
+          senderNick: payload.senderNick || 'Peer',
+          time: payload.time || formatTimeNow(),
+          outgoing: false,
+          onCancelClick: () => {
+            incoming.cancelled = true;
+            incoming.chunks = [];
+            broadcastJson({ type: 'file-cancel', fileId });
+            incoming.ui.markCancelled('Cancelled — media not downloaded');
+          }
+        });
+
+        state.incomingTransfers.set(fileId, incoming);
+        return;
+      }
+
+      if (payload.type === 'file-chunk-bin') {
+        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, payload.data);
+        return;
+      }
+
+      if (payload.type === 'file-chunk-b64' && typeof payload.dataB64 === 'string') {
+        const binStr = atob(payload.dataB64);
+        const out = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) {
+          out[i] = binStr.charCodeAt(i);
+        }
+        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, out.buffer);
+        return;
+      }
+
+      if (payload.type === 'file-cancel') {
+        const fileId = payload.fileId;
+        const inc = state.incomingTransfers.get(fileId);
+        if (inc) {
+          inc.cancelled = true;
+          inc.chunks = [];
+          inc.ui.markCancelled('Sender cancelled transfer');
+          state.incomingTransfers.delete(fileId);
+        }
+        const out = state.outgoingTransfers.get(fileId);
+        if (out) {
+          out.cancelled = true;
+          out.ui.markCancelled('Recipient cancelled download');
+          state.outgoingTransfers.delete(fileId);
+        }
+      }
+    }
+
+    function finalizeIncomingChunk(fileId, chunkIndex, rawChunk) {
+      const inc = state.incomingTransfers.get(fileId);
+      if (!inc || inc.cancelled) return;
+      if (typeof chunkIndex !== 'number' || chunkIndex < 0 || chunkIndex >= inc.totalChunks) return;
+      if (inc.chunks[chunkIndex] !== null) return;
+
+      let buf = rawChunk;
+      if (buf instanceof ArrayBuffer) {
+        // ok
+      } else if (ArrayBuffer.isView(buf)) {
+        buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      } else if (buf && buf.data) {
+        buf = buf.data instanceof ArrayBuffer ? buf.data : new Uint8Array(buf.data).buffer;
+      } else {
+        return;
+      }
+
+      inc.chunks[chunkIndex] = buf;
+      inc.receivedChunksCount += 1;
+      inc.receivedBytes += buf.byteLength;
+
+      const elapsedSec = Math.max(0.05, (performance.now() - inc.startTime) / 1000);
+      const speedStr = formatSpeed(inc.receivedBytes / elapsedSec);
+      const pct = inc.fileSize > 0
+        ? Math.min(100, (inc.receivedBytes / inc.fileSize) * 100)
+        : (inc.receivedChunksCount / inc.totalChunks) * 100;
+
+      inc.ui.setProgress(pct, speedStr, 'Receiving...');
+
+      if (inc.receivedChunksCount === inc.totalChunks) {
+        const finalBlob = new Blob(inc.chunks, { type: inc.mimeType || 'application/octet-stream' });
+        inc.chunks = [];
+        inc.ui.setProgress(100, speedStr, 'Ready');
+        inc.ui.markCompleted(finalBlob, inc.fileName, inc.mimeType);
+        state.incomingTransfers.delete(fileId);
+      }
+    }
+
+    // ==================== EVENT LISTENERS & INITIALIZATION ====================
+    function initEmojiBar() {
+      dom.emojiBar.innerHTML = EMOJIS.map((emoji) => `
+        <button
+          type="button"
+          data-emoji="${emoji}"
+          class="emoji-item w-9 h-9 rounded-xl hover:bg-black/10 active:scale-95 flex items-center justify-center text-xl shrink-0 transition cursor-pointer"
+        >${emoji}</button>
+      `).join('');
+
+      dom.emojiBar.querySelectorAll('.emoji-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const emoji = btn.getAttribute('data-emoji') || '';
+          dom.messageInput.value += emoji;
+          dom.messageInput.focus();
+          dom.messageInput.dispatchEvent(new Event('input'));
+        });
+      });
+
+      dom.emojiToggleBtn.addEventListener('click', () => {
+        dom.emojiBar.classList.toggle('hidden');
+      });
+    }
 
     function sendCurrentTextMessage() {
       const text = dom.messageInput.value.trim();
       if (!text) return;
-
       const time = formatTimeNow();
+
       appendTextBubble({
         senderNick: state.nickname,
         text,
@@ -1490,518 +2020,139 @@
       dom.messageInput.focus();
     }
 
-    // ==================== EMOJI BAR ====================
-    function initEmojiBar() {
-      dom.emojiBar.innerHTML = EMOJIS.map(
-        (emoji) => `<button type="button" class="emoji-item px-2 py-1 rounded-lg hover:bg-black/5 text-lg transition shrink-0" data-emoji="${emoji}">${emoji}</button>`
-      ).join('');
+    function bindUIEvents() {
+      dom.editNicknameBtn.addEventListener('click', () => openNicknameModal(''));
+      dom.chatChangeNickBtn.addEventListener('click', () => openNicknameModal(''));
+      dom.cancelNicknameBtn.addEventListener('click', () => closeNicknameModal());
 
-      dom.emojiBar.querySelectorAll('.emoji-item').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const emoji = btn.getAttribute('data-emoji') || '';
-          dom.messageInput.value += emoji;
-          dom.messageInput.focus();
-          dom.messageInput.dispatchEvent(new Event('input'));
-        });
+      dom.nicknameForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const nick = dom.nicknameInput.value.trim();
+        if (!nick || nick.length > 24) {
+          dom.nicknameError.classList.remove('hidden');
+          return;
+        }
+        dom.nicknameError.classList.add('hidden');
+        saveNickname(nick);
+
+        const targetRoom = state.pendingRoomCodeAfterNick;
+        closeNicknameModal();
+        showToast(`Nickname set to ${nick}`);
+
+        if (targetRoom) {
+          enterRoom(targetRoom);
+        }
+      });
+
+      dom.copyRoomCodeBtn.addEventListener('click', () => {
+        copyTextToClipboard(state.lobbyRoomCode, `Copied code ${state.lobbyRoomCode}`);
+        dom.copyCodeText.textContent = 'Copied!';
+        setTimeout(() => {
+          dom.copyCodeText.textContent = 'Copy Code';
+        }, 1600);
+      });
+
+      dom.regenerateCodeBtn.addEventListener('click', () => {
+        updateLobbyRoomUI(generateSixDigitCode());
+        showToast('Generated new 6-digit room code');
+      });
+
+      dom.enterGeneratedRoomBtn.addEventListener('click', () => {
+        enterRoom(state.lobbyRoomCode);
+      });
+
+      dom.joinRoomForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const cleaned = sanitizeRoomCode(dom.joinRoomInput.value);
+        if (!cleaned) {
+          dom.joinRoomError.classList.remove('hidden');
+          dom.joinRoomInput.focus();
+          return;
+        }
+        dom.joinRoomError.classList.add('hidden');
+        enterRoom(cleaned);
+      });
+
+      dom.joinRoomInput.addEventListener('input', () => {
+        dom.joinRoomInput.value = dom.joinRoomInput.value.replace(/\D/g, '').slice(0, 6);
+        dom.joinRoomError.classList.add('hidden');
+      });
+
+      dom.leaveRoomBtn.addEventListener('click', () => leaveRoom());
+
+      dom.headerCopyCodeBtn.addEventListener('click', () => {
+        if (state.currentRoomCode) {
+          copyTextToClipboard(state.currentRoomCode, `Copied Room ${state.currentRoomCode}`);
+        }
+      });
+
+      dom.openRoomQrBtn.addEventListener('click', () => {
+        if (!state.currentRoomCode) return;
+        dom.modalRoomCodeTitle.textContent = state.currentRoomCode;
+        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode), 204);
+        dom.qrModal.classList.remove('hidden');
+      });
+
+      dom.closeQrModalBtn.addEventListener('click', () => dom.qrModal.classList.add('hidden'));
+      dom.modalDoneQrBtn.addEventListener('click', () => dom.qrModal.classList.add('hidden'));
+
+      dom.modalCopyLinkBtn.addEventListener('click', () => {
+        if (state.currentRoomCode) {
+          copyTextToClipboard(getRoomInviteUrl(state.currentRoomCode), 'Room invite link copied!');
+        }
+      });
+
+      dom.chatMessageForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendCurrentTextMessage();
+      });
+
+      dom.messageInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          sendCurrentTextMessage();
+        }
+      });
+
+      dom.messageInput.addEventListener('input', () => {
+        dom.messageInput.style.height = 'auto';
+        dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 128)}px`;
+      });
+
+      dom.attachMediaBtn.addEventListener('click', () => {
+        dom.mediaFileInput.click();
+      });
+
+      dom.mediaFileInput.addEventListener('change', async () => {
+        const files = Array.from(dom.mediaFileInput.files || []);
+        dom.mediaFileInput.value = '';
+        for (const file of files) {
+          await sendFileToRoom(file);
+        }
       });
     }
 
-    dom.emojiToggleBtn.addEventListener('click', () => {
-      dom.emojiBar.classList.toggle('hidden');
-    });
-
-    // ==================== MEDIA / FILE ATTACHMENT WITH % + CANCEL + DOWNLOAD ====================
-    dom.attachMediaBtn.addEventListener('click', () => {
-      dom.mediaFileInput.click();
-    });
-
-    dom.mediaFileInput.addEventListener('change', async () => {
-      const files = Array.from(dom.mediaFileInput.files || []);
-      dom.mediaFileInput.value = '';
-      for (const file of files) {
-        await sendFileToRoom(file);
-      }
-    });
-
-    async function sendFileToRoom(file, opts = {}) {
-      if (!file) return;
-      const fileId = opts.fileId || `f_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const time = formatTimeNow();
-      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-      const mimeType = file.type || 'application/octet-stream';
-
-      const transferState = {
-        fileId,
-        file,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType,
-        totalChunks,
-        sentBytes: 0,
-        startTime: performance.now(),
-        cancelled: false,
-        completed: false,
-        ui: null
-      };
-      state.outgoingTransfers.set(fileId, transferState);
-
-      const ui = createMediaBubbleUI({
-        fileId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType,
-        senderNick: state.nickname,
-        time,
-        outgoing: true,
-        onCancel: () => {
-          cancelOutgoingTransfer(fileId);
-        },
-        onDownload: () => {
-          triggerBlobDownload(file, file.name);
-        }
-      });
-      transferState.ui = ui;
-
-      // Immediate local preview for sender
-      renderMediaPreviewInto(ui.previewBox, file, mimeType);
-      ui.downloadBtn.classList.remove('hidden');
-
-      const metaMessage = {
-        type: 'file-meta',
-        fileId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType,
-        totalChunks,
-        senderNick: state.nickname,
-        time
-      };
-
-      broadcastJson(metaMessage);
-
-      // Wait briefly if not yet connected so outgoing chunks can stream smoothly once open
-      if (getOpenConnections().length === 0) {
-        ui.statusLabel.textContent = 'Queued • waiting for peer...';
-        ui.percentLabel.textContent = '0%';
-      }
-
-      // Stream 256 KB chunks with adaptive backpressure so media transfers stay fast and responsive
-      let chunkIndex = 0;
-      while (chunkIndex < totalChunks) {
-        if (transferState.cancelled) return;
-
-        const openConns = getOpenConnections();
-        if (openConns.length === 0) {
-          await new Promise((r) => setTimeout(r, 120));
-          continue;
-        }
-
-        // Backpressure check on RTCDataChannel bufferedAmount
-        const hasHeavyBuffer = openConns.some((c) => {
-          const dc = c.dataChannel;
-          return dc && typeof dc.bufferedAmount === 'number' && dc.bufferedAmount > 4 * 1024 * 1024;
-        });
-        if (hasHeavyBuffer) {
-          await new Promise((r) => setTimeout(r, 25));
-          continue;
-        }
-
-        const start = chunkIndex * CHUNK_SIZE;
-        const end = Math.min(file.size, start + CHUNK_SIZE);
-        const arrayBuffer = await file.slice(start, end).arrayBuffer();
-
-        if (transferState.cancelled) return;
-
-        const headerObj = {
-          type: 'file-chunk',
-          fileId,
-          chunkIndex,
-          totalChunks
-        };
-
-        let sentToAtLeastOne = false;
-        for (const conn of openConns) {
-          try {
-            // Send binary chunk framed with header metadata
-            conn.send({
-              type: 'file-chunk-bin',
-              fileId,
-              chunkIndex,
-              totalChunks,
-              data: arrayBuffer
-            });
-            sentToAtLeastOne = true;
-          } catch (_) {
-            try {
-              conn.send(headerObj);
-            } catch (__){}
-          }
-        }
-
-        if (sentToAtLeastOne) {
-          chunkIndex++;
-          transferState.sentBytes = Math.min(file.size, chunkIndex * CHUNK_SIZE);
-          const pct = file.size > 0 ? Math.min(100, Math.round((transferState.sentBytes / file.size) * 100)) : 100;
-          const elapsedSec = Math.max(0.05, (performance.now() - transferState.startTime) / 1000);
-          const speedText = formatSpeed(transferState.sentBytes / elapsedSec);
-
-          ui.progressBar.style.width = `${pct}%`;
-          ui.percentLabel.textContent = `${pct}%`;
-          ui.statusLabel.textContent = speedText ? `Sending • ${speedText}` : 'Sending...';
-        } else {
-          await new Promise((r) => setTimeout(r, 80));
-        }
-      }
-
-      if (!transferState.cancelled) {
-        transferState.completed = true;
-        broadcastJson({
-          type: 'file-complete',
-          fileId
-        });
-        ui.progressBar.style.width = '100%';
-        ui.percentLabel.textContent = '100%';
-        ui.statusLabel.textContent = 'Sent';
-        ui.cancelBtn.classList.add('hidden');
-        ui.progressWrap.classList.add('hidden');
-      }
-    }
-
-    function cancelOutgoingTransfer(fileId) {
-      const t = state.outgoingTransfers.get(fileId);
-      if (!t || t.completed || t.cancelled) return;
-      t.cancelled = true;
-      broadcastJson({
-        type: 'file-cancel',
-        fileId
-      });
-      if (t.ui) {
-        t.ui.statusLabel.textContent = 'Cancelled by you';
-        t.ui.cancelBtn.classList.add('hidden');
-        t.ui.progressBar.classList.remove('bg-[#00a884]');
-        t.ui.progressBar.classList.add('bg-red-500');
-      }
-      showToast(`Cancelled sending "${t.fileName}"`);
-    }
-
-    function cancelIncomingTransfer(fileId) {
-      const t = state.incomingTransfers.get(fileId);
-      if (!t || t.completed || t.cancelled) return;
-      t.cancelled = true;
-      t.chunks = null;
-
-      broadcastJson({
-        type: 'file-cancel',
-        fileId
-      });
-
-      if (t.ui) {
-        t.ui.statusLabel.textContent = 'Cancelled (no extra data downloaded)';
-        t.ui.cancelBtn.classList.add('hidden');
-        t.ui.progressBar.classList.remove('bg-[#00a884]');
-        t.ui.progressBar.classList.add('bg-amber-500');
-      }
-      showToast(`Cancelled "${t.fileName}"`);
-    }
-
-    function createMediaBubbleUI({ fileId, fileName, fileSize, mimeType, senderNick, time, outgoing, onCancel, onDownload }) {
-      const row = document.createElement('div');
-      row.className = `flex ${outgoing ? 'justify-end' : 'justify-start'} animate-pop-in`;
-
-      const bubble = document.createElement('div');
-      bubble.className = `w-[86%] sm:w-[360px] max-w-full rounded-2xl p-3 shadow-xs border border-black/5 ${
-        outgoing
-          ? 'bg-[#d9fdd3] text-[#111b21] rounded-tr-sm'
-          : 'bg-white text-[#111b21] rounded-tl-sm'
-      }`;
-
-      const senderHtml = outgoing
-        ? ''
-        : `<div class="text-[11px] font-bold text-[#008069] mb-1 truncate">${escapeHtml(senderNick || 'Friend')}</div>`;
-
-      bubble.innerHTML = `
-        ${senderHtml}
-        <div class="preview-box mb-2">
-          <div class="flex items-center gap-2.5 bg-black/5 rounded-xl p-2.5">
-            <div class="w-10 h-10 rounded-lg bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0 font-bold text-xs uppercase">
-              ${escapeHtml((fileName.split('.').pop() || 'FILE').slice(0, 4))}
-            </div>
-            <div class="min-w-0 flex-1">
-              <div class="text-xs sm:text-sm font-semibold text-[#111b21] truncate">${escapeHtml(fileName)}</div>
-              <div class="text-[11px] text-[#667781]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="progress-wrap space-y-1.5 mb-2">
-          <div class="flex items-center justify-between text-[11px] font-medium">
-            <span class="status-label text-[#54656f] truncate">${outgoing ? 'Preparing...' : 'Receiving...'}</span>
-            <span class="percent-label font-bold text-[#008069] ml-2 shrink-0">0%</span>
-          </div>
-          <div class="w-full h-2 bg-black/10 rounded-full overflow-hidden">
-            <div class="progress-bar h-full w-0 bg-[#00a884] rounded-full transition-all duration-150"></div>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between gap-2 pt-0.5">
-          <div class="flex items-center gap-1.5">
-            <button
-              type="button"
-              class="cancel-btn px-2.5 py-1 rounded-lg text-xs font-semibold bg-red-500/10 hover:bg-red-500/20 text-red-600 transition"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              class="download-btn hidden px-3 py-1 rounded-lg text-xs font-semibold bg-[#008069] hover:bg-[#006d59] text-white shadow-2xs transition flex items-center gap-1"
-            >
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-              </svg>
-              <span>Download</span>
-            </button>
-          </div>
-          <span class="text-[10px] text-[#667781] select-none">${escapeHtml(time)}</span>
-        </div>
-      `;
-
-      const previewBox = bubble.querySelector('.preview-box');
-      const progressWrap = bubble.querySelector('.progress-wrap');
-      const progressBar = bubble.querySelector('.progress-bar');
-      const percentLabel = bubble.querySelector('.percent-label');
-      const statusLabel = bubble.querySelector('.status-label');
-      const cancelBtn = bubble.querySelector('.cancel-btn');
-      const downloadBtn = bubble.querySelector('.download-btn');
-
-      cancelBtn.addEventListener('click', () => {
-        if (typeof onCancel === 'function') onCancel();
-      });
-
-      downloadBtn.addEventListener('click', () => {
-        if (typeof onDownload === 'function') onDownload();
-      });
-
-      row.appendChild(bubble);
-      dom.messagesContainer.appendChild(row);
-      scrollMessagesToBottom();
-
-      return {
-        row,
-        bubble,
-        previewBox,
-        progressWrap,
-        progressBar,
-        percentLabel,
-        statusLabel,
-        cancelBtn,
-        downloadBtn
-      };
-    }
-
-    function renderMediaPreviewInto(container, blobOrFile, mimeType) {
-      if (!container || !blobOrFile) return;
-      const type = (mimeType || blobOrFile.type || '').toLowerCase();
-      const objectUrl = URL.createObjectURL(blobOrFile);
-
-      if (type.startsWith('image/')) {
-        const img = document.createElement('img');
-        img.src = objectUrl;
-        img.alt = blobOrFile.name || 'Shared image';
-        img.className = 'w-full max-h-60 object-cover rounded-xl border border-black/10';
-        container.innerHTML = '';
-        container.appendChild(img);
-      } else if (type.startsWith('video/')) {
-        const video = document.createElement('video');
-        video.src = objectUrl;
-        video.controls = true;
-        video.playsInline = true;
-        video.className = 'w-full max-h-64 rounded-xl border border-black/10 bg-black';
-        container.innerHTML = '';
-        container.appendChild(video);
-      } else if (type.startsWith('audio/')) {
-        const audio = document.createElement('audio');
-        audio.src = objectUrl;
-        audio.controls = true;
-        audio.className = 'w-full mt-1';
-        container.innerHTML = '';
-        container.appendChild(audio);
-      } else {
-        container.innerHTML = `
-          <div class="text-[11px] text-[#54656f] bg-black/5 rounded-lg px-2.5 py-1.5 truncate">
-            Ready to save: <strong>${escapeHtml(blobOrFile.name || 'file')}</strong>
-          </div>
-        `;
-      }
-    }
-
-    function triggerBlobDownload(blob, fileName) {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName || 'download';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-    }
-
-    function finalizeIncomingChunk(fileId, chunkIndex, arrayBuffer) {
-      const t = state.incomingTransfers.get(fileId);
-      if (!t || t.cancelled || t.completed) return;
-
-      if (!t.chunks[chunkIndex]) {
-        t.chunks[chunkIndex] = arrayBuffer;
-        t.receivedChunks++;
-        const byteLen = arrayBuffer && arrayBuffer.byteLength ? arrayBuffer.byteLength : 0;
-        t.receivedBytes = Math.min(t.fileSize || Infinity, t.receivedBytes + byteLen);
-      }
-
-      const pct = t.fileSize > 0
-        ? Math.min(100, Math.round((t.receivedBytes / t.fileSize) * 100))
-        : Math.min(100, Math.round((t.receivedChunks / Math.max(1, t.totalChunks)) * 100));
-
-      const elapsedSec = Math.max(0.05, (performance.now() - t.startTime) / 1000);
-      const speedText = formatSpeed(t.receivedBytes / elapsedSec);
-
-      if (t.ui) {
-        t.ui.progressBar.style.width = `${pct}%`;
-        t.ui.percentLabel.textContent = `${pct}%`;
-        t.ui.statusLabel.textContent = speedText ? `Receiving • ${speedText}` : 'Receiving...';
-      }
-
-      if (t.receivedChunks >= t.totalChunks) {
-        t.completed = true;
-        const assembledBlob = new Blob(t.chunks, { type: t.mimeType || 'application/octet-stream' });
-        t.assembledBlob = assembledBlob;
-        t.chunks = null;
-
-        if (t.ui) {
-          renderMediaPreviewInto(t.ui.previewBox, assembledBlob, t.mimeType);
-          t.ui.progressBar.style.width = '100%';
-          t.ui.percentLabel.textContent = '100%';
-          t.ui.statusLabel.textContent = 'Ready to download';
-          t.ui.cancelBtn.classList.add('hidden');
-          t.ui.progressWrap.classList.add('hidden');
-          t.ui.downloadBtn.classList.remove('hidden');
-        }
-      }
-    }
-
-    function handleIncomingData(senderPeerId, payload) {
-      if (!payload || typeof payload !== 'object') return;
-
-      if (payload.type === 'hello') {
-        refreshConnectionStatus();
-        return;
-      }
-
-      if (payload.type === 'system-notice') {
-        if (payload.text) appendSystemBanner(payload.text);
-        return;
-      }
-
-      if (payload.type === 'chat-text') {
-        appendTextBubble({
-          senderNick: payload.senderNick || 'Friend',
-          text: payload.text || '',
-          time: payload.time || formatTimeNow(),
-          outgoing: false
-        });
-        return;
-      }
-
-      if (payload.type === 'file-meta') {
-        if (state.incomingTransfers.has(payload.fileId)) return;
-
-        const ui = createMediaBubbleUI({
-          fileId: payload.fileId,
-          fileName: payload.fileName || 'shared-file',
-          fileSize: payload.fileSize || 0,
-          mimeType: payload.mimeType || 'application/octet-stream',
-          senderNick: payload.senderNick || 'Friend',
-          time: payload.time || formatTimeNow(),
-          outgoing: false,
-          onCancel: () => cancelIncomingTransfer(payload.fileId),
-          onDownload: () => {
-            const tr = state.incomingTransfers.get(payload.fileId);
-            if (tr && tr.assembledBlob) {
-              triggerBlobDownload(tr.assembledBlob, tr.fileName);
-            }
-          }
-        });
-
-        state.incomingTransfers.set(payload.fileId, {
-          fileId: payload.fileId,
-          fileName: payload.fileName || 'shared-file',
-          fileSize: payload.fileSize || 0,
-          mimeType: payload.mimeType || 'application/octet-stream',
-          totalChunks: Math.max(1, payload.totalChunks || 1),
-          chunks: new Array(Math.max(1, payload.totalChunks || 1)),
-          receivedChunks: 0,
-          receivedBytes: 0,
-          startTime: performance.now(),
-          cancelled: false,
-          completed: false,
-          assembledBlob: null,
-          ui
-        });
-        return;
-      }
-
-      if (payload.type === 'file-chunk-bin') {
-        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, payload.data);
-        return;
-      }
-
-      if (payload.type === 'file-cancel') {
-        const outT = state.outgoingTransfers.get(payload.fileId);
-        if (outT && !outT.completed && !outT.cancelled) {
-          outT.cancelled = true;
-          if (outT.ui) {
-            outT.ui.statusLabel.textContent = 'Cancelled by recipient';
-            outT.ui.cancelBtn.classList.add('hidden');
-            outT.ui.progressBar.classList.remove('bg-[#00a884]');
-            outT.ui.progressBar.classList.add('bg-amber-500');
-          }
-        }
-
-        const inT = state.incomingTransfers.get(payload.fileId);
-        if (inT && !inT.completed && !inT.cancelled) {
-          inT.cancelled = true;
-          inT.chunks = null;
-          if (inT.ui) {
-            inT.ui.statusLabel.textContent = 'Cancelled by sender';
-            inT.ui.cancelBtn.classList.add('hidden');
-            inT.ui.progressBar.classList.remove('bg-[#00a884]');
-            inT.ui.progressBar.classList.add('bg-red-500');
-          }
-        }
-      }
-    }
-
-    // ==================== INITIALIZATION ====================
     function initApp() {
-      const savedNick = (localStorage.getItem(STORAGE_KEYS.NICKNAME) || '').trim();
-      const savedLobbyRoom = normalizeRoomCode(localStorage.getItem(STORAGE_KEYS.LOBBY_ROOM));
-      state.nickname = savedNick;
-      state.lobbyRoomCode = savedLobbyRoom || generateSixDigitCode();
-      localStorage.setItem(STORAGE_KEYS.LOBBY_ROOM, state.lobbyRoomCode);
+      loadSavedNickname();
+      bindUIEvents();
 
-      updateNicknameUI();
-      refreshLobbyRoom(false);
+      let urlRoom = '';
+      try {
+        const params = new URLSearchParams(window.location.search);
+        urlRoom = sanitizeRoomCode(params.get('room'));
+      } catch (_) {}
 
-      const urlParams = new URLSearchParams(window.location.search);
-      const roomFromUrl = normalizeRoomCode(urlParams.get('room'));
+      const initialCode = urlRoom || generateSixDigitCode();
+      updateLobbyRoomUI(initialCode);
 
-      if (roomFromUrl) {
-        dom.joinCodeInput.value = roomFromUrl;
+      if (urlRoom) {
         if (!state.nickname) {
-          openNicknameModal({ pendingRoomCode: roomFromUrl, allowCancel: true });
+          openNicknameModal(urlRoom);
         } else {
-          enterChatRoom(roomFromUrl);
+          enterRoom(urlRoom);
         }
       } else if (!state.nickname) {
-        openNicknameModal({ allowCancel: true });
+        openNicknameModal('');
       }
     }
 
@@ -2009,16 +2160,19 @@
       initEmojiBar();
       initApp();
     });
+
     window.addEventListener('resize', () => {
       if (!dom.lobbyView.classList.contains('hidden') && state.lobbyRoomCode) {
-        QRGenerator.renderToCanvas(dom.lobbyQrCanvas, getRoomInviteUrl(state.lobbyRoomCode));
+        const size = window.innerWidth < 640 ? 168 : 192;
+        QRGenerator.renderToCanvas(dom.lobbyQrCanvas, getRoomInviteUrl(state.lobbyRoomCode), size);
       }
       if (!dom.qrModal.classList.contains('hidden') && state.currentRoomCode) {
-        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode));
+        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode), 204);
       }
     });
+
     window.addEventListener('beforeunload', () => {
-      cleanupPeer();
+      cleanupPeerOnly();
     });
   </script>
 </body>
