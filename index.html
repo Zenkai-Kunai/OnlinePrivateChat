@@ -1,581 +1,1918 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>E2EE Secure Private Chat</title>
-  
-  <!-- PWA Meta Tags -->
-  <link rel="manifest" href="manifest.json">
-  <meta name="theme-color" content="#0f172a">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="SecureChat">
-  <link rel="apple-touch-icon" href="icon-192.png">
-
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
-  <!-- Universal QR Generator & Scanner Libraries -->
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PulseChat — Private 6-Digit Room & Media Chat</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            wa: {
+              teal: '#008069',
+              darkTeal: '#005c4b',
+              light: '#efeae2',
+              out: '#d9fdd3',
+              outDark: '#005c4b',
+              panel: '#f0f2f5',
+              border: '#e9edef',
+              accent: '#25d366'
+            }
+          }
+        }
+      }
+    };
+  </script>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body { background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
-    
-    #modal { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; justify-content: center; align-items: center; z-index: 100; }
-    .modal-box { background: #1e293b; padding: 1.5rem; border-radius: 16px; width: 90%; max-width: 420px; text-align: center; border: 1px solid #334155; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
-    .modal-box h2 { margin-bottom: 0.25rem; color: #38bdf8; }
-    .modal-box p { font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.75rem; }
-    
-    .room-display-container { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; margin-bottom: 1rem; }
-    .my-room-box { background: #0f172a; padding: 0.6rem 1rem; border-radius: 8px; border: 1px dashed #38bdf8; font-size: 1.2rem; font-weight: bold; letter-spacing: 3px; color: #38bdf8; user-select: all; cursor: pointer; width: 100%; }
-    
-    #qrcode { background: white; padding: 8px; border-radius: 8px; display: inline-block; margin-top: 0.25rem; }
-    
-    .modal-box input { width: 100%; padding: 0.75rem 1rem; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: white; margin-bottom: 0.75rem; outline: none; font-size: 1rem; text-align: center; }
-    .modal-box button { width: 100%; padding: 0.75rem; border-radius: 8px; border: none; background: #0284c7; color: white; font-weight: bold; font-size: 1rem; cursor: pointer; transition: background 0.2s; }
-    .modal-box button:hover { background: #0369a1; }
-    
-    .scan-btn { background: #334155 !important; margin-bottom: 0.75rem; }
-    .scan-btn:hover { background: #475569 !important; }
+    /* Subtle WhatsApp-inspired chat background pattern */
+    .wa-chat-bg {
+      background-color: #efeae2;
+      background-image:
+        radial-gradient(rgba(11, 20, 26, 0.05) 1px, transparent 0),
+        radial-gradient(rgba(0, 128, 105, 0.045) 1px, transparent 0);
+      background-size: 28px 28px;
+      background-position: 0 0, 14px 14px;
+    }
 
-    .divider { margin: 0.75rem 0; border-top: 1px solid #334155; position: relative; }
-    .divider span { position: relative; top: -10px; background: #1e293b; padding: 0 10px; font-size: 0.75rem; color: #64748b; }
+    /* Custom clean scrollbar */
+    .thin-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: rgba(17, 27, 33, 0.2);
+      border-radius: 9999px;
+    }
+    .thin-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
 
-    /* Scanner Modal Window */
-    #scannerModal { position: fixed; inset: 0; background: rgba(0,0,0,0.95); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 200; padding: 1rem; }
-    #reader { width: 100%; max-width: 320px; border-radius: 12px; overflow: hidden; border: 2px solid #38bdf8; background: #000; }
-    .close-scanner-btn { margin-top: 1rem; background: #ef4444; color: white; border: none; padding: 0.6rem 1.2rem; border-radius: 8px; font-weight: bold; cursor: pointer; }
-
-    .chat-container { width: 100%; max-width: 650px; height: 100vh; display: flex; flex-direction: column; background: #1e293b; border-left: 1px solid #334155; border-right: 1px solid #334155; }
-    .chat-header { padding: 1rem; background: #0f172a; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
-    .room-title { display: flex; flex-direction: column; }
-    .e2e-tag { color: #22c55e; font-size: 0.75rem; margin-top: 2px; }
-    .room-badge { background: #0369a1; padding: 0.3rem 0.8rem; border-radius: 20px; font-size: 0.8rem; font-weight: 600; }
-
-    .messages-area { flex: 1; padding: 1rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.75rem; }
-    .message { max-width: 80%; padding: 0.65rem 0.9rem; border-radius: 12px; font-size: 0.95rem; word-break: break-word; position: relative; }
-    .message.mine { align-self: flex-end; background: #0284c7; color: white; border-bottom-right-radius: 2px; }
-    .message.others { align-self: flex-start; background: #334155; color: #f8fafc; border-bottom-left-radius: 2px; }
-    .sender-name { font-size: 0.75rem; font-weight: bold; margin-bottom: 0.25rem; color: #7dd3fc; }
-    .time-stamp { font-size: 0.65rem; text-align: right; opacity: 0.7; margin-top: 0.3rem; }
-    
-    .chat-media { max-width: 100%; max-height: 250px; border-radius: 8px; margin-top: 0.5rem; display: block; object-fit: cover; cursor: pointer; }
-    
-    .file-attachment { background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.1); padding: 0.75rem; border-radius: 8px; margin-top: 0.5rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; min-width: 220px; }
-    .file-info { display: flex; flex-direction: column; overflow: hidden; flex: 1; }
-    .file-name { font-weight: 600; font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .file-size { font-size: 0.7rem; opacity: 0.7; margin-top: 2px; }
-    .download-btn { background: #22c55e; color: white; padding: 0.4rem 0.8rem; border-radius: 6px; text-decoration: none; font-size: 0.8rem; font-weight: bold; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
-
-    .upload-progress-wrapper { display: flex; align-items: center; gap: 8px; background: rgba(15, 23, 42, 0.6); padding: 4px 8px; border-radius: 20px; }
-    .progress-spinner { width: 22px; height: 22px; border: 3px solid rgba(255, 255, 255, 0.2); border-top-color: #22c55e; border-radius: 50%; animation: spin 0.8s linear infinite; }
-    .progress-text { font-size: 0.75rem; font-weight: 700; color: #38bdf8; min-width: 32px; text-align: center; }
-    @keyframes spin { 100% { transform: rotate(360deg); } }
-
-    #lightbox { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.9); display: none; justify-content: center; align-items: center; z-index: 1000; padding: 2rem; }
-    #lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
-    .lightbox-close { position: absolute; top: 20px; left: 20px; background: rgba(255,255,255,0.2); color: white; border: none; width: 40px; height: 40px; border-radius: 50%; font-size: 1.2rem; cursor: pointer; }
-    .lightbox-download { position: absolute; top: 20px; right: 20px; background: #22c55e; color: white; padding: 0.5rem 1rem; border-radius: 8px; text-decoration: none; font-weight: bold; }
-
-    .chat-input-container { padding: 0.75rem 1rem; background: #0f172a; border-top: 1px solid #334155; display: flex; gap: 0.5rem; align-items: center; }
-    .chat-input-container input[type="text"] { flex: 1; padding: 0.75rem 1rem; border-radius: 24px; border: 1px solid #475569; background: #1e293b; color: white; outline: none; font-size: 0.95rem; }
-    .icon-btn { cursor: pointer; padding: 0.6rem; background: #334155; border-radius: 50%; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; user-select: none; }
-    .send-btn { padding: 0.6rem 1.2rem; border: none; background: #22c55e; color: white; font-weight: bold; border-radius: 24px; cursor: pointer; font-size: 0.95rem; }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      70% { transform: scale(1.15); opacity: 0.25; }
+      100% { transform: scale(0.95); opacity: 0.8; }
+    }
+    .transfer-spinner {
+      animation: pulseRing 1.5s infinite ease-in-out;
+    }
   </style>
 </head>
-<body>
+<body class="bg-[#d1d7db] text-[#111b21] font-sans antialiased overflow-hidden select-none">
 
-  <div id="modal">
-    <div class="modal-box">
-      <h2>Private Room Chat</h2>
-      <p>Scan QR code with phone camera or copy PIN:</p>
-      
-      <div class="room-display-container">
-        <div class="my-room-box" id="myRoomDisplay" onclick="copyRoomCode()">------</div>
-        <div id="qrcode"></div>
-      </div>
-      
-      <input type="text" id="usernameInput" placeholder="Your Display Name" maxlength="20">
-      
-      <div class="divider"><span>OR JOIN A ROOM</span></div>
-      
-      <button class="scan-btn" onclick="startQRScanner()">📷 Scan Friend's QR Code</button>
-      <input type="text" id="targetRoomInput" placeholder="Enter 6-Digit Room PIN" style="text-transform: uppercase;" maxlength="6">
-      <button onclick="connectToChat()">Open / Join Chat</button>
+  <!-- Top Accent Banner -->
+  <div class="fixed top-0 inset-x-0 h-28 bg-[#00a884] z-0 pointer-events-none"></div>
+
+  <!-- Main Responsive Container -->
+  <div class="relative z-10 h-screen w-full max-w-6xl mx-auto p-0 sm:p-3 md:p-5 flex flex-col">
+    <div id="appShell" class="bg-white sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col flex-1 border border-black/5">
+
+      <!-- ==================== LOBBY / ROOM SETUP VIEW ==================== -->
+      <section id="lobbyView" class="flex-1 flex flex-col overflow-y-auto thin-scroll bg-[#f8faf9]">
+        <!-- Top Header -->
+        <header class="bg-[#008069] text-white px-5 py-4 flex items-center justify-between gap-3 shadow-sm">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+              <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+            </div>
+            <div class="min-w-0">
+              <h1 class="text-lg sm:text-xl font-bold tracking-tight truncate">PulseChat Rooms</h1>
+              <p class="text-xs text-emerald-100 truncate">Private 6-Digit Room • QR Instant Join • Direct Media Sharing</p>
+            </div>
+          </div>
+
+          <button
+            id="lobbyNickBtn"
+            type="button"
+            class="px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 transition text-xs sm:text-sm font-medium flex items-center gap-2 shrink-0"
+            title="Edit your nickname"
+          >
+            <span class="w-2 h-2 rounded-full bg-[#25d366]"></span>
+            <span id="lobbyNickLabel">Set Nickname</span>
+          </button>
+        </header>
+
+        <!-- Lobby Content Grid -->
+        <div class="flex-1 p-4 sm:p-6 md:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+          <!-- Left Column: Create 6-Digit Room + QR Code -->
+          <div class="lg:col-span-6 bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6 flex flex-col items-center text-center">
+            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-[#008069] mb-3">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+              Your Private 6-Digit Room
+            </span>
+
+            <!-- 6-Digit Code Display -->
+            <div class="w-full max-w-sm bg-[#f0f2f5] rounded-2xl p-4 mb-4 border border-[#e9edef]">
+              <div class="text-xs uppercase tracking-wider text-[#54656f] font-semibold mb-1">Room Code</div>
+              <div id="generatedCodeDisplay" class="text-3xl sm:text-4xl font-bold tracking-[0.28em] text-[#111b21] font-mono select-all">
+                ------
+              </div>
+              <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  id="newCodeBtn"
+                  type="button"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-gray-50 text-[#111b21] border border-gray-200 shadow-2xs active:scale-95 transition flex items-center gap-1.5"
+                >
+                  <svg class="w-3.5 h-3.5 text-[#008069]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  </svg>
+                  New 6-Digit Code
+                </button>
+                <button
+                  id="copyLinkBtn"
+                  type="button"
+                  class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-gray-50 text-[#111b21] border border-gray-200 shadow-2xs active:scale-95 transition flex items-center gap-1.5"
+                >
+                  <svg class="w-3.5 h-3.5 text-[#008069]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                  Copy Invite Link
+                </button>
+              </div>
+            </div>
+
+            <!-- Auto-Generated QR Code -->
+            <div class="bg-white p-3.5 rounded-2xl border-2 border-[#008069]/20 shadow-xs mb-3 flex flex-col items-center">
+              <canvas id="lobbyQrCanvas" class="w-44 h-44 sm:w-48 sm:h-48 rounded-lg"></canvas>
+              <span class="mt-2 text-[11px] font-medium text-[#54656f]">
+                Scan with another phone/tablet camera to open directly
+              </span>
+            </div>
+
+            <p id="lobbyJoinUrlPreview" class="text-[11px] text-[#667781] break-all max-w-md mb-4"></p>
+
+            <button
+              id="hostRoomBtn"
+              type="button"
+              class="w-full max-w-sm py-3.5 px-5 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-md transition flex items-center justify-center gap-2"
+            >
+              <span>Host & Enter This Room</span>
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Right Column: Join via 6-Digit Code + How It Works -->
+          <div class="lg:col-span-6 flex flex-col gap-5">
+            <!-- Join Existing Room Card -->
+            <div class="bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6">
+              <h2 class="text-base sm:text-lg font-bold text-[#111b21] mb-1">Join an Existing Room</h2>
+              <p class="text-xs sm:text-sm text-[#54656f] mb-4">
+                Enter the 6-digit number shared from another device or browser.
+              </p>
+
+              <form id="joinCodeForm" class="space-y-4">
+                <div>
+                  <label for="joinCodeInput" class="block text-xs font-semibold uppercase tracking-wider text-[#54656f] mb-1.5">
+                    6-Digit Room Number
+                  </label>
+                  <input
+                    id="joinCodeInput"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="6"
+                    pattern="[0-9]*"
+                    placeholder="e.g. 482910"
+                    class="w-full px-4 py-3.5 rounded-xl border border-gray-300 focus:border-[#008069] focus:ring-2 focus:ring-[#008069]/20 outline-none text-2xl font-mono font-bold tracking-[0.25em] text-center text-[#111b21] bg-[#fcfdfd] transition"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  class="w-full py-3.5 px-5 rounded-xl bg-[#111b21] hover:bg-[#22323c] active:scale-[0.99] text-white font-semibold text-sm sm:text-base shadow-sm transition flex items-center justify-center gap-2"
+                >
+                  <svg class="w-5 h-5 text-[#25d366]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
+                  </svg>
+                  <span>Join Room with Code</span>
+                </button>
+              </form>
+            </div>
+
+            <!-- Features & Cross-Device Guide Card -->
+            <div class="bg-white rounded-2xl border border-[#e9edef] shadow-sm p-5 sm:p-6">
+              <h3 class="text-sm font-bold text-[#111b21] mb-3 flex items-center gap-2">
+                <svg class="w-4 h-4 text-[#008069]" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                How Cross-Device Chat & Media Works
+              </h3>
+              <ul class="space-y-2.5 text-xs sm:text-sm text-[#54656f]">
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-emerald-100 text-[#008069] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">1</span>
+                  <span><strong>Nickname First:</strong> Every participant enters a nickname popup before joining so everyone sees who is chatting.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-emerald-100 text-[#008069] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">2</span>
+                  <span><strong>QR or 6-Digit Code:</strong> Scan the QR code on a phone/tablet or type the 6-digit code to connect across devices.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-emerald-100 text-[#008069] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">3</span>
+                  <span><strong>Smart Media Transfers:</strong> Files transfer in chunks with live <strong>% progress</strong>, a <strong>Cancel</strong> button to skip unwanted downloads, and a <strong>Download</strong> button to save finished files to your Downloads folder.</span>
+                </li>
+                <li class="flex items-start gap-2.5">
+                  <span class="w-5 h-5 rounded-full bg-amber-100 text-amber-800 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">!</span>
+                  <span><strong>Hosting Tip:</strong> If opening from a local file (<code class="text-xs bg-gray-100 px-1 py-0.5 rounded">file://</code>) on one device, host this HTML on a web URL or local server so QR links open on other devices too.</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ACTIVE WHATSAPP-STYLE CHAT VIEW ==================== -->
+      <section id="chatView" class="hidden flex-1 flex-col min-h-0">
+        <!-- WhatsApp-style Chat Header -->
+        <header class="bg-[#008069] text-white px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 shadow-sm shrink-0">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <button
+              id="leaveRoomBtn"
+              type="button"
+              class="p-2 rounded-full hover:bg-white/15 active:scale-95 transition shrink-0"
+              title="Leave Room"
+              aria-label="Leave Room"
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+
+            <!-- Room Avatar -->
+            <div class="w-10 h-10 rounded-full bg-[#25d366] text-[#111b21] font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
+              #
+            </div>
+
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <h2 class="font-bold text-sm sm:text-base truncate">
+                  Room <span id="activeRoomCode" class="font-mono tracking-wider">------</span>
+                </h2>
+                <button
+                  id="headerCopyCodeBtn"
+                  type="button"
+                  class="px-2 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[11px] font-medium transition shrink-0"
+                >
+                  Copy
+                </button>
+              </div>
+              <p id="peerStatusText" class="text-[11px] sm:text-xs text-emerald-100 truncate flex items-center gap-1.5">
+                <span id="statusDot" class="w-2 h-2 rounded-full bg-amber-300 inline-block"></span>
+                <span>Connecting to room...</span>
+              </p>
+            </div>
+          </div>
+
+          <!-- Right Header Actions: QR Modal & Nickname -->
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              id="openQrModalBtn"
+              type="button"
+              class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:scale-95 transition text-xs font-semibold flex items-center gap-1.5"
+              title="Show QR Code to Invite"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+              </svg>
+              <span class="hidden sm:inline">QR Code</span>
+            </button>
+
+            <button
+              id="changeNickInChatBtn"
+              type="button"
+              class="px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 active:scale-95 transition text-xs font-semibold truncate max-w-[110px] sm:max-w-[150px]"
+              title="Change Nickname"
+            >
+              <span id="activeUserNick">Guest</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Connected Peers Strip (when peers are present) -->
+        <div id="peersBar" class="hidden bg-[#f0f2f5] border-b border-[#e9edef] px-4 py-1.5 text-xs text-[#54656f] flex items-center gap-2 overflow-x-auto thin-scroll shrink-0">
+          <span class="font-semibold text-[#111b21] shrink-0">In room:</span>
+          <div id="peersListChips" class="flex items-center gap-1.5"></div>
+        </div>
+
+        <!-- Messages Scroll Area -->
+        <main id="messagesContainer" class="wa-chat-bg flex-1 overflow-y-auto thin-scroll p-3 sm:p-5 space-y-2.5 min-h-0">
+          <!-- Welcome / Room Info Pill -->
+          <div class="flex justify-center my-2">
+            <div class="bg-[#fff5c4] text-[#54656f] text-[11px] sm:text-xs px-3.5 py-1.5 rounded-lg shadow-2xs text-center max-w-md border border-amber-200/70">
+              Share the <strong>6-digit code</strong> or <strong>QR code</strong> so other devices can join. Messages & media include send timestamps.
+            </div>
+          </div>
+        </main>
+
+        <!-- Emoji Picker Bar (Toggleable) -->
+        <div id="emojiBar" class="hidden bg-[#f0f2f5] border-t border-[#e9edef] px-3 py-2 flex items-center gap-1.5 overflow-x-auto thin-scroll shrink-0">
+          <!-- Populated via JS -->
+        </div>
+
+        <!-- Bottom WhatsApp-style Input Bar -->
+        <footer class="bg-[#f0f2f5] px-2.5 sm:px-4 py-2.5 border-t border-[#e9edef] flex items-end gap-2 shrink-0">
+          <button
+            id="emojiToggleBtn"
+            type="button"
+            class="p-2.5 rounded-full text-[#54656f] hover:bg-black/5 active:scale-95 transition shrink-0"
+            title="Emojis"
+            aria-label="Emojis"
+          >
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </button>
+
+          <button
+            id="attachMediaBtn"
+            type="button"
+            class="p-2.5 rounded-full text-[#54656f] hover:bg-black/5 active:scale-95 transition shrink-0"
+            title="Attach any media or file"
+            aria-label="Attach media or file"
+          >
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
+            </svg>
+          </button>
+          <input id="mediaFileInput" type="file" multiple class="hidden" />
+
+          <form id="chatMessageForm" class="flex-1 flex items-end gap-2">
+            <textarea
+              id="messageInput"
+              rows="1"
+              placeholder="Type a message..."
+              class="w-full max-h-32 py-2.5 px-4 rounded-2xl bg-white text-[#111b21] placeholder-[#667781] text-sm border border-transparent focus:border-[#008069]/30 outline-none resize-none leading-snug thin-scroll shadow-2xs"
+            ></textarea>
+
+            <button
+              id="sendBtn"
+              type="submit"
+              class="w-11 h-11 rounded-full bg-[#008069] hover:bg-[#006b57] active:scale-95 text-white flex items-center justify-center shadow-sm transition shrink-0"
+              title="Send message"
+              aria-label="Send message"
+            >
+              <svg class="w-5 h-5 translate-x-0.5" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
+              </svg>
+            </button>
+          </form>
+        </footer>
+      </section>
     </div>
   </div>
 
-  <div id="scannerModal">
-    <h3 style="color:#38bdf8; margin-bottom: 0.5rem;">Align QR Code in Frame</h3>
-    <div id="reader"></div>
-    <button class="close-scanner-btn" onclick="stopQRScanner()">Cancel</button>
-  </div>
-
-  <div id="lightbox">
-    <button class="lightbox-close" onclick="closeLightbox()">✕</button>
-    <a id="lightboxDownload" class="lightbox-download" download="shared-photo.jpg">📥 Download</a>
-    <img id="lightboxImg" src="" alt="Full Screen View">
-  </div>
-
-  <div class="chat-container">
-    <div class="chat-header">
-      <div class="room-title">
-        <h3 id="chatHeaderTitle">Chat Room</h3>
-        <span class="e2e-tag">🔒 End-to-End Encrypted (Chunk Streaming)</span>
+  <!-- ==================== NICKNAME ENTRY POPUP MODAL ==================== -->
+  <div id="nicknameModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
+      <div class="w-12 h-12 rounded-2xl bg-emerald-50 text-[#008069] flex items-center justify-center mb-4">
+        <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+        </svg>
       </div>
-      <span class="room-badge" id="roomBadge">Status: Disconnected</span>
+      <h3 class="text-xl font-bold text-[#111b21] mb-1">Enter Your Nickname</h3>
+      <p class="text-sm text-[#54656f] mb-4">
+        Choose how others in the chat room will see you before entering.
+      </p>
+
+      <form id="nicknameForm" class="space-y-4">
+        <div>
+          <label for="nicknameInput" class="block text-xs font-semibold uppercase tracking-wider text-[#54656f] mb-1.5">
+            Nickname
+          </label>
+          <input
+            id="nicknameInput"
+            type="text"
+            maxlength="24"
+            required
+            placeholder="e.g. Alex, Maya, Sam..."
+            class="w-full px-4 py-3 rounded-xl border border-gray-300 focus:border-[#008069] focus:ring-2 focus:ring-[#008069]/20 outline-none text-base font-medium text-[#111b21]"
+          />
+          <p id="nicknameError" class="hidden text-xs text-red-600 mt-1.5">Please enter a nickname (1–24 characters).</p>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            id="cancelNicknameBtn"
+            type="button"
+            class="px-4 py-2.5 rounded-xl text-sm font-semibold text-[#54656f] hover:bg-gray-100 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            class="px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#008069] hover:bg-[#006b57] text-white shadow-sm transition"
+          >
+            Continue to Chat
+          </button>
+        </div>
+      </form>
     </div>
+  </div>
 
-    <div class="messages-area" id="messagesArea"></div>
+  <!-- ==================== QR INVITE POPUP MODAL ==================== -->
+  <div id="qrModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/55 backdrop-blur-[2px] p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl text-center border border-gray-100">
+      <div class="flex items-center justify-between mb-2">
+        <h3 class="text-lg font-bold text-[#111b21]">Scan to Join Room</h3>
+        <button id="closeQrModalBtn" type="button" class="p-1.5 rounded-full hover:bg-gray-100 text-[#54656f]">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <p class="text-xs text-[#54656f] mb-4">
+        Point another device's camera at this QR code to open the room in its browser.
+      </p>
 
-    <div class="chat-input-container">
-      <label class="icon-btn" title="Send Any File Size">
-        📎
-        <input type="file" id="fileInput" style="display:none;" onchange="handleFileUpload(event)">
-      </label>
-      <input type="text" id="messageInput" placeholder="Type a secure message..." onkeydown="if(event.key==='Enter') sendMessage()">
-      <button class="send-btn" onclick="sendMessage()">Send</button>
+      <div class="inline-flex flex-col items-center bg-[#f8faf9] p-4 rounded-2xl border border-[#e9edef] mb-4">
+        <canvas id="modalQrCanvas" class="w-48 h-48 rounded-lg"></canvas>
+        <div class="mt-2.5 text-xs font-semibold text-[#54656f]">Code:</div>
+        <div id="modalRoomCodeText" class="text-2xl font-mono font-bold tracking-[0.25em] text-[#111b21]">------</div>
+      </div>
+
+      <button
+        id="modalCopyBtn"
+        type="button"
+        class="w-full py-2.5 px-4 rounded-xl bg-[#008069] hover:bg-[#006b57] text-white text-sm font-semibold transition"
+      >
+        Copy Room Code & Link
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================== TOAST NOTIFICATION ==================== -->
+  <div id="toastBanner" class="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 hidden pointer-events-none">
+    <div id="toastText" class="bg-[#111b21] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-lg">
+      Notification
     </div>
   </div>
 
   <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW failed:', err));
-      });
-    }
+    /**
+     * PulseChat Standalone Private Room & Media Transfer Application
+     * Architecture:
+     * - Pure-JS QR Code Generator (Version 1-4 byte mode with Reed-Solomon ECC) so QR codes render offline/online without external image URLs.
+     * - PeerJS / WebRTC mesh signaling keyed by 6-digit room codes (`pulsechat-v1-XXXXXX-<clientId>`).
+     *   Every peer in a 6-digit room announces presence and connects peers so multi-device chat works smoothly.
+     * - Chunked File Transfer Protocol (`CHUNK_SIZE = 32768` bytes):
+     *   1) `file-offer`: sender announces fileId, name, size, mimeType, totalChunks, timestamp.
+     *   2) Recipient can accept (default auto-accept stream into memory/chunks while showing live % + Cancel button) OR click Cancel at any time (`file-cancel`), which stops processing/requesting further chunks and marks the transfer cancelled so no further data is used.
+     *   3) Sender streams chunks sequentially with a small yield to keep UI responsive and stops immediately if cancelled.
+     *   4) On completion (100%), recipient builds a `Blob`, renders media preview (image/video/audio) or file card, and provides a `Download` button that triggers `<a download>` into the device's Downloads folder.
+     */
 
-    function generateShortPin() {
-      const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
-      let result = '';
-      const bytes = new Uint8Array(6);
-      crypto.getRandomValues(bytes);
-      for (let i = 0; i < 6; i++) {
-        result += chars[bytes[i] % chars.length];
+    // ==================== PURE-JS QR CODE MATRIX GENERATOR ====================
+    const QRGenerator = (() => {
+      // GF(256) arithmetic for Reed-Solomon error correction
+      const EXP = new Uint8Array(512);
+      const LOG = new Uint8Array(256);
+      (() => {
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          EXP[i] = x;
+          LOG[x] = i;
+          x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) {
+          EXP[i] = EXP[i - 255];
+        }
+      })();
+
+      function gfMul(a, b) {
+        if (a === 0 || b === 0) return 0;
+        return EXP[(LOG[a] + LOG[b]) % 255];
       }
-      return result;
-    }
 
-    function generateSecureId(prefix = '') {
-      const array = new Uint8Array(8);
-      crypto.getRandomValues(array);
-      return prefix + Array.from(array, byte => byte.toString(16).padStart(2, '0')).join('');
-    }
-
-    const savedRoomPin = localStorage.getItem('e2ee_room_pin');
-    const savedUsername = localStorage.getItem('e2ee_username');
-
-    const myClientId = generateSecureId('client_');
-    const myRoomId = savedRoomPin ? savedRoomPin : generateShortPin();
-    
-    document.getElementById('myRoomDisplay').textContent = myRoomId;
-    if (savedUsername) {
-      document.getElementById('usernameInput').value = savedUsername;
-    }
-
-    const currentBaseUrl = window.location.href.split('?')[0];
-    const roomShareUrl = `${currentBaseUrl}?room=${myRoomId}`;
-
-    new QRCode(document.getElementById("qrcode"), { text: roomShareUrl, width: 110, height: 110 });
-
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlRoomPin = urlParams.get('room');
-    if (urlRoomPin) {
-      document.getElementById('targetRoomInput').value = urlRoomPin.toUpperCase();
-    }
-
-    let username = 'Anonymous';
-    let activeRoomId = myRoomId;
-    let cryptoKey = null;
-    let mqttClient = null;
-    let localChatHistory = [];
-    let hasLoadedHistory = false;
-    let html5QrcodeScanner = null;
-
-    const incomingChunks = {}; 
-    const KDF_SALT = new TextEncoder().encode("E2EE_STATIC_SALT_V1");
-
-    function copyRoomCode() {
-      navigator.clipboard.writeText(myRoomId);
-      alert(`Copied Room PIN: ${myRoomId}\nOr share URL: ${roomShareUrl}`);
-    }
-
-    async function initCryptoKey(passphrase) {
-      const enc = new TextEncoder();
-      const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(passphrase), { name: 'PBKDF2' }, false, ['deriveKey']);
-      return crypto.subtle.deriveKey(
-        { name: 'PBKDF2', salt: KDF_SALT, iterations: 100000, hash: 'SHA-256' },
-        keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
-      );
-    }
-
-    async function encryptPayload(dataObj) {
-      const enc = new TextEncoder();
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      const jsonStr = JSON.stringify(dataObj);
-      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, enc.encode(jsonStr));
-      return JSON.stringify({ iv: Array.from(iv), data: Array.from(new Uint8Array(encrypted)) });
-    }
-
-    async function decryptPayload(payloadStr) {
-      try {
-        const payload = JSON.parse(payloadStr);
-        const iv = new Uint8Array(payload.iv);
-        const data = new Uint8Array(payload.data);
-        const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cryptoKey, data);
-        return JSON.parse(new TextDecoder().decode(decrypted));
-      } catch (e) {
-        return null;
-      }
-    }
-
-    async function base64ToFastUrl(base64String) {
-      try {
-        const response = await fetch(base64String);
-        const blob = await response.blob();
-        return URL.createObjectURL(blob);
-      } catch (err) {
-        return base64String;
-      }
-    }
-
-    async function connectToChat() {
-      const nameInput = document.getElementById('usernameInput').value.trim();
-      const targetInput = document.getElementById('targetRoomInput').value.trim().toUpperCase();
-
-      if (!nameInput) return alert('Please enter your display name!');
-      username = nameInput;
-
-      activeRoomId = targetInput || myRoomId;
-      
-      localStorage.setItem('e2ee_username', username);
-      localStorage.setItem('e2ee_room_pin', myRoomId); 
-
-      cryptoKey = await initCryptoKey(activeRoomId);
-
-      document.getElementById('modal').style.display = 'none';
-      document.getElementById('roomBadge').textContent = 'Connecting...';
-      document.getElementById('chatHeaderTitle').textContent = `Room: ${activeRoomId}`;
-
-      mqttClient = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', {
-        keepalive: 60,
-        reconnectPeriod: 2000,
-        connectTimeout: 30000
-      });
-
-      mqttClient.on('connect', () => {
-        document.getElementById('roomBadge').textContent = 'Connected';
-        mqttClient.subscribe(`e2ee-hostchat-v8/${activeRoomId}`);
-
-        setTimeout(async () => {
-          if (!hasLoadedHistory) {
-            await broadcastPayload({ type: 'history_request', requesterId: myClientId });
+      function rsGeneratorPoly(ecLen) {
+        let poly = [1];
+        for (let i = 0; i < ecLen; i++) {
+          const next = new Array(poly.length + 1).fill(0);
+          const factor = EXP[i];
+          for (let j = 0; j < poly.length; j++) {
+            next[j] ^= poly[j];
+            next[j + 1] ^= gfMul(poly[j], factor);
           }
-        }, 1000);
-      });
+          poly = next;
+        }
+        return poly.slice(1);
+      }
 
-      mqttClient.on('message', async (t, message) => {
-        const decrypted = await decryptPayload(message.toString());
-        if (!decrypted) return;
-        handleIncomingMessage(decrypted);
-      });
-    }
+      function rsEncode(dataBytes, ecLen) {
+        const gen = rsGeneratorPoly(ecLen);
+        const ecc = new Array(ecLen).fill(0);
+        for (let i = 0; i < dataBytes.length; i++) {
+          const factor = dataBytes[i] ^ ecc[0];
+          ecc.shift();
+          ecc.push(0);
+          for (let j = 0; j < ecLen; j++) {
+            ecc[j] ^= gfMul(gen[j], factor);
+          }
+        }
+        return ecc;
+      }
 
-    async function startQRScanner() {
-      document.getElementById('scannerModal').style.display = 'flex';
-      html5QrcodeScanner = new Html5Qrcode("reader");
+      // Supported compact versions (L error correction):
+      // v1: 21x21, 19 data codewords, 7 ec
+      // v2: 25x25, 34 data codewords, 10 ec
+      // v3: 29x29, 55 data codewords, 15 ec
+      // v4: 33x33, 80 data codewords, 20 ec
+      // v5: 37x37, 108 data codewords, 26 ec
+      // v6: 41x41, 136 data codewords, 18 ec x 2 blocks
+      const SPECS = [
+        null,
+        { size: 21, totalData: 19, ecPerBlock: 7, blocks: 1, align: [] },
+        { size: 25, totalData: 34, ecPerBlock: 10, blocks: 1, align: [6, 18] },
+        { size: 29, totalData: 55, ecPerBlock: 15, blocks: 1, align: [6, 22] },
+        { size: 33, totalData: 80, ecPerBlock: 20, blocks: 1, align: [6, 26] },
+        { size: 37, totalData: 108, ecPerBlock: 26, blocks: 1, align: [6, 30] },
+        { size: 41, totalData: 136, ecPerBlock: 18, blocks: 2, align: [6, 34] }
+      ];
 
-      const config = { fps: 10, qrbox: { width: 220, height: 220 } };
+      function buildDataCodewords(text, spec) {
+        const utf8 = new TextEncoder().encode(text);
+        // Byte mode = 0100 (4 bits), char count = 8 bits for v1-v9
+        const bits = [];
+        const pushBits = (val, len) => {
+          for (let i = len - 1; i >= 0; i--) {
+            bits.push((val >>> i) & 1);
+          }
+        };
 
-      try {
-        await html5QrcodeScanner.start(
-          { facingMode: "environment" },
-          config,
-          (decodedText) => {
-            let detectedPin = decodedText;
-            if (decodedText.includes('?room=')) {
-              detectedPin = new URL(decodedText).searchParams.get('room');
+        pushBits(0b0100, 4);
+        pushBits(utf8.length, 8);
+        for (const b of utf8) pushBits(b, 8);
+
+        const maxBits = spec.totalData * 8;
+        const termLen = Math.min(4, Math.max(0, maxBits - bits.length));
+        pushBits(0, termLen);
+
+        while (bits.length % 8 !== 0) bits.push(0);
+
+        const bytes = [];
+        for (let i = 0; i < bits.length; i += 8) {
+          let byte = 0;
+          for (let j = 0; j < 8; j++) byte = (byte << 1) | bits[i + j];
+          bytes.push(byte);
+        }
+
+        const padBytes = [0xec, 0x11];
+        let pIdx = 0;
+        while (bytes.length < spec.totalData) {
+          bytes.push(padBytes[pIdx % 2]);
+          pIdx++;
+        }
+        return bytes;
+      }
+
+      function interleave(dataBytes, spec) {
+        const numBlocks = spec.blocks;
+        const blockDataLen = Math.floor(dataBytes.length / numBlocks);
+        const extra = dataBytes.length % numBlocks;
+
+        const dataBlocks = [];
+        const ecBlocks = [];
+        let offset = 0;
+        for (let b = 0; b < numBlocks; b++) {
+          const len = blockDataLen + (b < extra ? 1 : 0);
+          const slice = dataBytes.slice(offset, offset + len);
+          offset += len;
+          dataBlocks.push(slice);
+          ecBlocks.push(rsEncode(slice, spec.ecPerBlock));
+        }
+
+        const out = [];
+        const maxDataLen = Math.max(...dataBlocks.map(d => d.length));
+        for (let i = 0; i < maxDataLen; i++) {
+          for (let b = 0; b < numBlocks; b++) {
+            if (i < dataBlocks[b].length) out.push(dataBlocks[b][i]);
+          }
+        }
+        for (let i = 0; i < spec.ecPerBlock; i++) {
+          for (let b = 0; b < numBlocks; b++) {
+            out.push(ecBlocks[b][i]);
+          }
+        }
+        return out;
+      }
+
+      function createMatrix(text) {
+        const utf8Len = new TextEncoder().encode(text).length;
+        // 4-bit mode + 8-bit length + 4-bit terminator = 2 bytes overhead -> max payload ~ totalData - 2
+        let spec = null;
+        for (let v = 1; v <= 6; v++) {
+          const s = SPECS[v];
+          if (utf8Len + 2 <= s.totalData) {
+            spec = s;
+            break;
+          }
+        }
+        if (!spec) spec = SPECS[6];
+
+        const size = spec.size;
+        const grid = Array.from({ length: size }, () => new Array(size).fill(null));
+        const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
+
+        const setModule = (r, c, dark, isReserved = true) => {
+          if (r >= 0 && r < size && c >= 0 && c < size) {
+            grid[r][c] = dark ? 1 : 0;
+            if (isReserved) reserved[r][c] = true;
+          }
+        };
+
+        // Finder patterns (7x7) + separator
+        const drawFinder = (topR, leftC) => {
+          for (let r = -1; r <= 7; r++) {
+            for (let c = -1; c <= 7; c++) {
+              const rr = topR + r;
+              const cc = leftC + c;
+              if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+              const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
+              const border = r === 0 || r === 6 || c === 0 || c === 6;
+              const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+              setModule(rr, cc, inBox && (border || center), true);
             }
-            document.getElementById('targetRoomInput').value = detectedPin.toUpperCase();
-            stopQRScanner();
-          },
-          (errorMessage) => {}
-        );
-      } catch (err) {
-        alert("Camera permission denied or camera unavailable.");
-        stopQRScanner();
-      }
-    }
-
-    async function stopQRScanner() {
-      if (html5QrcodeScanner) {
-        try {
-          await html5QrcodeScanner.stop();
-          html5QrcodeScanner.clear();
-        } catch (e) {}
-      }
-      document.getElementById('scannerModal').style.display = 'none';
-    }
-
-    async function handleIncomingMessage(msg) {
-      const now = Date.now();
-
-      if (msg.type === 'history_request' && msg.requesterId !== myClientId && localChatHistory.length > 0) {
-        await broadcastPayload({ type: 'history_response', targetId: msg.requesterId, history: localChatHistory });
-        return;
-      }
-
-      if (msg.type === 'history_response' && msg.targetId === myClientId && !hasLoadedHistory) {
-        hasLoadedHistory = true;
-        localChatHistory = msg.history.filter(m => !m.expiresAt || now <= m.expiresAt);
-        document.getElementById('messagesArea').innerHTML = '';
-        localChatHistory.forEach(item => renderMessage(item, false));
-        return;
-      }
-
-      if (msg.type === 'file_chunk') {
-        const { msgId, chunkIndex, totalChunks, chunkData } = msg;
-
-        if (msg.senderId !== myClientId) {
-          if (!incomingChunks[msgId]) {
-            incomingChunks[msgId] = { chunks: [], total: totalChunks, meta: msg };
-            renderUploadPlaceholder(msgId, msg.fileName, msg.fileSize, msg.time, msg.sender, false);
           }
+        };
 
-          incomingChunks[msgId].chunks[chunkIndex] = chunkData;
-          const receivedCount = incomingChunks[msgId].chunks.filter(Boolean).length;
-          const percent = Math.round((receivedCount / totalChunks) * 100);
-          updateProgressUI(msgId, percent);
+        drawFinder(0, 0);
+        drawFinder(0, size - 7);
+        drawFinder(size - 7, 0);
 
-          if (receivedCount === totalChunks) {
-            const completeBase64 = incomingChunks[msgId].chunks.join('');
-            const fastFileUrl = await base64ToFastUrl(completeBase64);
-
-            const assembledMsg = {
-              ...incomingChunks[msgId].meta,
-              type: msg.fileTypeCategory,
-              content: fastFileUrl
-            };
-            delete incomingChunks[msgId];
-
-            const tempElem = document.getElementById(msgId);
-            if (tempElem) tempElem.remove();
-
-            localChatHistory.push(assembledMsg);
-            renderMessage(assembledMsg, true);
+        // Alignment patterns (5x5)
+        if (spec.align.length > 0) {
+          const coords = spec.align;
+          for (const r of coords) {
+            for (const c of coords) {
+              // Skip if overlapping finder patterns
+              if ((r <= 8 && c <= 8) || (r <= 8 && c >= size - 9) || (r >= size - 9 && c <= 8)) continue;
+              for (let dr = -2; dr <= 2; dr++) {
+                for (let dc = -2; dc <= 2; dc++) {
+                  const dist = Math.max(Math.abs(dr), Math.abs(dc));
+                  setModule(r + dr, c + dc, dist === 0 || dist === 2, true);
+                }
+              }
+            }
           }
         }
-        return;
-      }
 
-      if (msg.expiresAt && now > msg.expiresAt) return;
+        // Timing patterns
+        for (let i = 8; i < size - 8; i++) {
+          const dark = i % 2 === 0;
+          if (!reserved[6][i]) setModule(6, i, dark, true);
+          if (!reserved[i][6]) setModule(i, 6, dark, true);
+        }
 
-      if (msg.type !== 'history_request' && msg.type !== 'history_response') {
-        const existingTemp = document.getElementById(msg.msgId);
-        if (existingTemp) existingTemp.remove();
+        // Dark module
+        setModule(size - 8, 8, true, true);
 
-        localChatHistory.push(msg);
-        if (localChatHistory.length > 100) localChatHistory.shift();
-        renderMessage(msg, true);
-      }
-    }
-
-    async function sendMessage() {
-      const input = document.getElementById('messageInput');
-      const text = input.value.trim();
-      if (!text) return;
-
-      const now = Date.now();
-      const payload = {
-        msgId: generateSecureId('msg_'),
-        sender: username,
-        senderId: myClientId,
-        type: 'text',
-        content: text,
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        timestamp: now,
-        expiresAt: now + (24 * 60 * 60 * 1000)
-      };
-
-      input.value = '';
-      await broadcastPayload(payload);
-    }
-
-    async function handleFileUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      const tempMsgId = generateSecureId('msg_');
-      const now = Date.now();
-      const formattedTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const formattedSize = formatBytes(file.size);
-
-      renderUploadPlaceholder(tempMsgId, file.name, formattedSize, formattedTime, username, true);
-
-      const reader = new FileReader();
-      reader.onload = async function(e) {
-        try {
-          const base64Data = e.target.result;
-          
-          // CRITICAL FIX: Lower chunk size to 8KB and increase pacing to 80ms 
-          // to prevent public broker packet flooding/drops.
-          const CHUNK_SIZE = 8 * 1024; 
-          const totalChunks = Math.ceil(base64Data.length / CHUNK_SIZE);
-
-          let fileTypeCategory = 'file';
-          if (file.type.startsWith('image/')) fileTypeCategory = 'image';
-          else if (file.type.startsWith('video/')) fileTypeCategory = 'video';
-
-          for (let i = 0; i < totalChunks; i++) {
-            const chunkData = base64Data.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-            const chunkPayload = {
-              type: 'file_chunk',
-              msgId: tempMsgId,
-              sender: username,
-              senderId: myClientId,
-              fileName: file.name,
-              fileSize: formattedSize,
-              fileTypeCategory: fileTypeCategory,
-              chunkIndex: i,
-              totalChunks: totalChunks,
-              chunkData: chunkData,
-              time: formattedTime,
-              timestamp: now,
-              expiresAt: now + (24 * 60 * 60 * 1000)
-            };
-
-            await broadcastPayload(chunkPayload);
-
-            const percent = Math.round(((i + 1) / totalChunks) * 100);
-            updateProgressUI(tempMsgId, percent);
-            
-            // Safe pacing delay for public broker bandwidth safety
-            await new Promise(r => setTimeout(r, 80)); 
+        // Reserve format info areas around finders
+        for (let i = 0; i < 9; i++) {
+          if (i < size) {
+            reserved[8][i] = true;
+            reserved[i][8] = true;
           }
+        }
+        for (let i = 0; i < 8; i++) {
+          reserved[8][size - 1 - i] = true;
+          reserved[size - 1 - i][8] = true;
+        }
 
-          const fullMsg = {
-            msgId: tempMsgId,
-            sender: username,
-            senderId: myClientId,
-            type: fileTypeCategory,
-            content: base64Data,
-            fileName: file.name,
-            fileSize: formattedSize,
-            time: formattedTime,
-            timestamp: now,
-            expiresAt: now + (24 * 60 * 60 * 1000)
-          };
+        // Data + ECC stream
+        const dataBytes = buildDataCodewords(text, spec);
+        const stream = interleave(dataBytes, spec);
+        const bitStream = [];
+        for (const byte of stream) {
+          for (let b = 7; b >= 0; b--) {
+            bitStream.push((byte >>> b) & 1);
+          }
+        }
 
-          const tempElem = document.getElementById(tempMsgId);
-          if (tempElem) tempElem.remove();
+        // Zigzag placement
+        let bitIdx = 0;
+        let upward = true;
+        for (let col = size - 1; col > 0; col -= 2) {
+          if (col === 6) col = 5; // Skip vertical timing line
+          const rows = upward
+            ? Array.from({ length: size }, (_, i) => size - 1 - i)
+            : Array.from({ length: size }, (_, i) => i);
 
-          localChatHistory.push(fullMsg);
-          renderMessage(fullMsg, true);
+          for (const r of rows) {
+            for (const c of [col, col - 1]) {
+              if (!reserved[r][c]) {
+                const bit = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
+                grid[r][c] = bit;
+              }
+            }
+          }
+          upward = !upward;
+        }
 
+        // Apply mask 0: (r + c) % 2 === 0
+        for (let r = 0; r < size; r++) {
+          for (let c = 0; c < size; c++) {
+            if (!reserved[r][c] && (r + c) % 2 === 0) {
+              grid[r][c] ^= 1;
+            }
+          }
+        }
+
+        // Format info for ECL = L (01) and Mask = 0 (000) -> 5-bit data = 01000
+        // BCH(15,5) format string for L-0 is 0x77c4 (111011111000100)
+        const formatBits = [1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0];
+        // Place around top-left
+        const tlCoords = [
+          [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8], [7, 8], [8, 8],
+          [8, 7], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0]
+        ];
+        for (let i = 0; i < 15; i++) {
+          const [r, c] = tlCoords[i];
+          grid[r][c] = formatBits[i];
+        }
+
+        // Place along bottom-left and top-right
+        for (let i = 0; i < 7; i++) {
+          grid[size - 1 - i][8] = formatBits[i];
+        }
+        for (let i = 7; i < 15; i++) {
+          grid[8][size - 15 + i] = formatBits[i];
+        }
+
+        return { grid, size };
+      }
+
+      function renderToCanvas(canvas, text) {
+        if (!canvas) return;
+        try {
+          const { grid, size } = createMatrix(text);
+          const dpr = window.devicePixelRatio || 1;
+          const displaySize = canvas.clientWidth || 192;
+          canvas.width = Math.round(displaySize * dpr);
+          canvas.height = Math.round(displaySize * dpr);
+
+          const ctx = canvas.getContext('2d');
+          ctx.save();
+          ctx.scale(dpr, dpr);
+
+          const quietZone = 2;
+          const totalCells = size + quietZone * 2;
+          const cellSize = displaySize / totalCells;
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, displaySize, displaySize);
+
+          ctx.fillStyle = '#111b21';
+          for (let r = 0; r < size; r++) {
+            for (let c = 0; c < size; c++) {
+              if (grid[r][c] === 1) {
+                const x = (c + quietZone) * cellSize;
+                const y = (r + quietZone) * cellSize;
+                ctx.fillRect(x, y, cellSize + 0.35, cellSize + 0.35);
+              }
+            }
+          }
+          ctx.restore();
         } catch (err) {
-          alert("Failed to stream file.");
-          const elem = document.getElementById(tempMsgId);
-          if (elem) elem.remove();
-        } finally {
-          event.target.value = '';
+          console.error('QR render error:', err);
         }
-      };
-
-      reader.readAsDataURL(file);
-    }
-
-    function renderUploadPlaceholder(id, fileName, fileSize, time, sender, isMine) {
-      const container = document.getElementById('messagesArea');
-      const msgDiv = document.createElement('div');
-      msgDiv.id = id;
-      msgDiv.className = `message ${isMine ? 'mine' : 'others'}`;
-
-      msgDiv.innerHTML = `
-        <div class="sender-name">${escapeHtml(sender)}</div>
-        <div class="file-attachment">
-          <div class="file-info">
-            <span class="file-name">📄 ${escapeHtml(fileName)}</span>
-            <span class="file-size">${fileSize}</span>
-          </div>
-          <div class="upload-progress-wrapper">
-            <div class="progress-spinner"></div>
-            <span class="progress-text" id="progress_text_${id}">0%</span>
-          </div>
-        </div>
-        <div class="time-stamp">${time}</div>
-      `;
-
-      container.appendChild(msgDiv);
-      container.scrollTop = container.scrollHeight;
-    }
-
-    function updateProgressUI(id, percent) {
-      const progressText = document.getElementById(`progress_text_${id}`);
-      if (progressText) progressText.textContent = `${percent}%`;
-    }
-
-    async function broadcastPayload(payload) {
-      if (!mqttClient || !cryptoKey) return;
-      const encrypted = await encryptPayload(payload);
-      mqttClient.publish(`e2ee-hostchat-v8/${activeRoomId}`, encrypted, { qos: 1 });
-    }
-
-    function renderMessage(msg, shouldScroll = true) {
-      const container = document.getElementById('messagesArea');
-      const msgDiv = document.createElement('div');
-      if (msg.msgId) msgDiv.id = msg.msgId;
-      
-      const isMine = msg.senderId === myClientId;
-      msgDiv.className = `message ${isMine ? 'mine' : 'others'}`;
-
-      let contentHtml = '';
-      if (msg.type === 'text') {
-        contentHtml = `<div>${escapeHtml(msg.content)}</div>`;
-      } else if (msg.type === 'image') {
-        contentHtml = `<img src="${msg.content}" class="chat-media" alt="Photo" onclick="openLightbox('${msg.content}')"/>`;
-      } else if (msg.type === 'video') {
-        contentHtml = `<video src="${msg.content}" controls class="chat-media"></video>`;
-      } else if (msg.type === 'file') {
-        contentHtml = `
-          <div class="file-attachment">
-            <div class="file-info">
-              <span class="file-name">📄 ${escapeHtml(msg.fileName || 'File')}</span>
-              <span class="file-size">${msg.fileSize || ''}</span>
-            </div>
-            <a href="${msg.content}" download="${escapeHtml(msg.fileName || 'download')}" class="download-btn">📥 Download</a>
-          </div>`;
       }
 
-      msgDiv.innerHTML = `
-        <div class="sender-name">${escapeHtml(msg.sender)}</div>
-        ${contentHtml}
-        <div class="time-stamp">${msg.time}</div>
-      `;
+      return { renderToCanvas };
+    })();
 
-      container.appendChild(msgDiv);
-      if (shouldScroll) container.scrollTop = container.scrollHeight;
+    // ==================== APPLICATION STATE ====================
+    const EMOJIS = ['😀', '😂', '😍', '🥳', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😢', '🤔', '📸', '🎵', '📎', '✅'];
+    const CHUNK_SIZE = 32768; // 32 KB per chunk for reliable WebRTC data channel transfer
+    const ROOM_PREFIX = 'pulsechat-v1-';
+
+    const state = {
+      nickname: localStorage.getItem('pulsechat_nick') || '',
+      clientId: Math.random().toString(36).substring(2, 8),
+      currentRoomCode: '',
+      lobbyRoomCode: '',
+      inRoom: false,
+      peer: null,
+      connections: new Map(), // peerId -> DataConnection
+      knownPeers: new Map(),  // peerId -> nickname
+      pendingJoinAction: null, // function to execute once nickname is confirmed
+      incomingTransfers: new Map(), // fileId -> transfer metadata & chunks
+      outgoingTransfers: new Map(), // fileId -> { cancelled: boolean }
+      completedFiles: new Map() // fileId -> { blob, name, mimeType }
+    };
+
+    // ==================== DOM REFERENCES ====================
+    const dom = {
+      lobbyView: document.getElementById('lobbyView'),
+      chatView: document.getElementById('chatView'),
+      lobbyNickBtn: document.getElementById('lobbyNickBtn'),
+      lobbyNickLabel: document.getElementById('lobbyNickLabel'),
+      generatedCodeDisplay: document.getElementById('generatedCodeDisplay'),
+      newCodeBtn: document.getElementById('newCodeBtn'),
+      copyLinkBtn: document.getElementById('copyLinkBtn'),
+      lobbyQrCanvas: document.getElementById('lobbyQrCanvas'),
+      lobbyJoinUrlPreview: document.getElementById('lobbyJoinUrlPreview'),
+      hostRoomBtn: document.getElementById('hostRoomBtn'),
+      joinCodeForm: document.getElementById('joinCodeForm'),
+      joinCodeInput: document.getElementById('joinCodeInput'),
+
+      // Chat view
+      leaveRoomBtn: document.getElementById('leaveRoomBtn'),
+      activeRoomCode: document.getElementById('activeRoomCode'),
+      headerCopyCodeBtn: document.getElementById('headerCopyCodeBtn'),
+      peerStatusText: document.getElementById('peerStatusText'),
+      statusDot: document.getElementById('statusDot'),
+      openQrModalBtn: document.getElementById('openQrModalBtn'),
+      changeNickInChatBtn: document.getElementById('changeNickInChatBtn'),
+      activeUserNick: document.getElementById('activeUserNick'),
+      peersBar: document.getElementById('peersBar'),
+      peersListChips: document.getElementById('peersListChips'),
+      messagesContainer: document.getElementById('messagesContainer'),
+      emojiBar: document.getElementById('emojiBar'),
+      emojiToggleBtn: document.getElementById('emojiToggleBtn'),
+      attachMediaBtn: document.getElementById('attachMediaBtn'),
+      mediaFileInput: document.getElementById('mediaFileInput'),
+      chatMessageForm: document.getElementById('chatMessageForm'),
+      messageInput: document.getElementById('messageInput'),
+      sendBtn: document.getElementById('sendBtn'),
+
+      // Nickname Modal
+      nicknameModal: document.getElementById('nicknameModal'),
+      nicknameForm: document.getElementById('nicknameForm'),
+      nicknameInput: document.getElementById('nicknameInput'),
+      nicknameError: document.getElementById('nicknameError'),
+      cancelNicknameBtn: document.getElementById('cancelNicknameBtn'),
+
+      // QR Modal
+      qrModal: document.getElementById('qrModal'),
+      closeQrModalBtn: document.getElementById('closeQrModalBtn'),
+      modalQrCanvas: document.getElementById('modalQrCanvas'),
+      modalRoomCodeText: document.getElementById('modalRoomCodeText'),
+      modalCopyBtn: document.getElementById('modalCopyBtn'),
+
+      // Toast
+      toastBanner: document.getElementById('toastBanner'),
+      toastText: document.getElementById('toastText')
+    };
+
+    // ==================== UTILITY FUNCTIONS ====================
+    function generateSixDigitCode() {
+      const num = Math.floor(100000 + Math.random() * 900000);
+      return String(num);
     }
 
-    function openLightbox(imgSrc) {
-      document.getElementById('lightboxImg').src = imgSrc;
-      document.getElementById('lightboxDownload').href = imgSrc;
-      document.getElementById('lightbox').style.display = 'flex';
-    }
-
-    function closeLightbox() {
-      document.getElementById('lightbox').style.display = 'none';
+    function formatTimeNow(date = new Date()) {
+      return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     }
 
     function formatBytes(bytes) {
-      if (bytes === 0) return '0 Bytes';
-      const k = 1024, sizes = ['Bytes', 'KB', 'MB', 'GB'];
-      const i = Math.floor(Math.log(bytes) / Math.log(k));
-      return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+      if (!bytes || bytes <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+      const val = bytes / Math.pow(1024, i);
+      return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
     }
 
     function escapeHtml(str) {
-      return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
     }
+
+    function showToast(msg) {
+      dom.toastText.textContent = msg;
+      dom.toastBanner.classList.remove('hidden');
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => {
+        dom.toastBanner.classList.add('hidden');
+      }, 2600);
+    }
+
+    function getRoomInviteUrl(code) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', code);
+        return url.toString();
+      } catch {
+        return `?room=${code}`;
+      }
+    }
+
+    function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      temp.setAttribute('readonly', '');
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast(successMsg);
+      } catch {
+        showToast('Could not copy automatically');
+      } finally {
+        document.body.removeChild(temp);
+      }
+    }
+
+    function scrollMessagesToBottom(smooth = true) {
+      requestAnimationFrame(() => {
+        dom.messagesContainer.scrollTo({
+          top: dom.messagesContainer.scrollHeight,
+          behavior: smooth ? 'smooth' : 'auto'
+        });
+      });
+    }
+
+    // ==================== NICKNAME MODAL LOGIC ====================
+    function updateNicknameUI() {
+      if (state.nickname) {
+        dom.lobbyNickLabel.textContent = state.nickname;
+        dom.activeUserNick.textContent = state.nickname;
+      } else {
+        dom.lobbyNickLabel.textContent = 'Set Nickname';
+        dom.activeUserNick.textContent = 'Guest';
+      }
+    }
+
+    function openNicknameModal(onConfirm = null) {
+      state.pendingJoinAction = onConfirm;
+      dom.nicknameInput.value = state.nickname;
+      dom.nicknameError.classList.add('hidden');
+      dom.nicknameModal.classList.remove('hidden');
+      dom.nicknameModal.classList.add('flex');
+      setTimeout(() => dom.nicknameInput.focus(), 50);
+    }
+
+    function closeNicknameModal() {
+      dom.nicknameModal.classList.add('hidden');
+      dom.nicknameModal.classList.remove('flex');
+      state.pendingJoinAction = null;
+    }
+
+    function ensureNickname(actionCallback) {
+      if (state.nickname && state.nickname.trim().length > 0) {
+        actionCallback();
+      } else {
+        openNicknameModal(actionCallback);
+      }
+    }
+
+    dom.nicknameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nick = dom.nicknameInput.value.trim();
+      if (!nick || nick.length > 24) {
+        dom.nicknameError.classList.remove('hidden');
+        return;
+      }
+
+      const prevNick = state.nickname;
+      state.nickname = nick;
+      localStorage.setItem('pulsechat_nick', nick);
+      updateNicknameUI();
+
+      const pending = state.pendingJoinAction;
+      closeNicknameModal();
+
+      if (typeof pending === 'function') {
+        pending();
+      } else if (state.inRoom && prevNick !== nick) {
+        broadcastJson({
+          type: 'nick-update',
+          nickname: state.nickname,
+          time: formatTimeNow()
+        });
+        appendSystemMessage(`You changed your nickname to "${state.nickname}"`);
+        renderPeersBar();
+      }
+    });
+
+    dom.cancelNicknameBtn.addEventListener('click', () => {
+      closeNicknameModal();
+    });
+
+    dom.lobbyNickBtn.addEventListener('click', () => openNicknameModal(null));
+    dom.changeNickInChatBtn.addEventListener('click', () => openNicknameModal(null));
+
+    // ==================== LOBBY & QR CODE LOGIC ====================
+    function refreshLobbyRoom(code = null) {
+      state.lobbyRoomCode = code || generateSixDigitCode();
+      dom.generatedCodeDisplay.textContent = state.lobbyRoomCode;
+      const inviteUrl = getRoomInviteUrl(state.lobbyRoomCode);
+      dom.lobbyJoinUrlPreview.textContent = `Invite URL: ${inviteUrl}`;
+      QRGenerator.renderToCanvas(dom.lobbyQrCanvas, inviteUrl);
+    }
+
+    dom.newCodeBtn.addEventListener('click', () => {
+      refreshLobbyRoom();
+      showToast('Generated new 6-digit room code');
+    });
+
+    dom.copyLinkBtn.addEventListener('click', () => {
+      const url = getRoomInviteUrl(state.lobbyRoomCode);
+      copyTextToClipboard(`Join PulseChat Room ${state.lobbyRoomCode}: ${url}`, 'Room code & invite link copied!');
+    });
+
+    dom.hostRoomBtn.addEventListener('click', () => {
+      const code = state.lobbyRoomCode;
+      ensureNickname(() => enterChatRoom(code));
+    });
+
+    dom.joinCodeForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const cleaned = dom.joinCodeInput.value.replace(/\D/g, '').slice(0, 6);
+      if (cleaned.length !== 6) {
+        showToast('Please enter a valid 6-digit room number');
+        dom.joinCodeInput.focus();
+        return;
+      }
+      ensureNickname(() => enterChatRoom(cleaned));
+    });
+
+    dom.joinCodeInput.addEventListener('input', () => {
+      dom.joinCodeInput.value = dom.joinCodeInput.value.replace(/\D/g, '').slice(0, 6);
+    });
+
+    // QR Modal in Chat
+    dom.openQrModalBtn.addEventListener('click', () => {
+      const inviteUrl = getRoomInviteUrl(state.currentRoomCode);
+      dom.modalRoomCodeText.textContent = state.currentRoomCode;
+      dom.qrModal.classList.remove('hidden');
+      dom.qrModal.classList.add('flex');
+      QRGenerator.renderToCanvas(dom.modalQrCanvas, inviteUrl);
+    });
+
+    dom.closeQrModalBtn.addEventListener('click', () => {
+      dom.qrModal.classList.add('hidden');
+      dom.qrModal.classList.remove('flex');
+    });
+
+    dom.modalCopyBtn.addEventListener('click', () => {
+      const url = getRoomInviteUrl(state.currentRoomCode);
+      copyTextToClipboard(`Join PulseChat Room ${state.currentRoomCode}: ${url}`, 'Room code & link copied!');
+    });
+
+    dom.headerCopyCodeBtn.addEventListener('click', () => {
+      const url = getRoomInviteUrl(state.currentRoomCode);
+      copyTextToClipboard(`Room ${state.currentRoomCode} — ${url}`, `Copied Room ${state.currentRoomCode}`);
+    });
+
+    // ==================== WEBRTC / PEERJS ROOM MESH ====================
+    function setConnectionStatus(mode, text) {
+      dom.peerStatusText.querySelector('span:last-child').textContent = text;
+      dom.statusDot.className = 'w-2 h-2 rounded-full inline-block ';
+      if (mode === 'connected') {
+        dom.statusDot.className += 'bg-[#25d366]';
+      } else if (mode === 'connecting') {
+        dom.statusDot.className += 'bg-amber-300 animate-pulse';
+      } else {
+        dom.statusDot.className += 'bg-red-300';
+      }
+    }
+
+    function renderPeersBar() {
+      const entries = Array.from(state.knownPeers.entries());
+      if (entries.length === 0) {
+        dom.peersBar.classList.add('hidden');
+        return;
+      }
+      dom.peersBar.classList.remove('hidden');
+      dom.peersListChips.innerHTML = entries
+        .map(([id, nick]) => `<span class="px-2 py-0.5 rounded-full bg-white border border-gray-200 text-[11px] font-medium text-[#111b21]">${escapeHtml(nick)}</span>`)
+        .join('');
+    }
+
+    function broadcastJson(payload) {
+      for (const [, conn] of state.connections.entries()) {
+        if (conn && conn.open) {
+          try {
+            conn.send(payload);
+          } catch (err) {
+            console.warn('Failed sending JSON payload:', err);
+          }
+        }
+      }
+    }
+
+    function sendJsonToPeer(peerId, payload) {
+      const conn = state.connections.get(peerId);
+      if (conn && conn.open) {
+        try {
+          conn.send(payload);
+        } catch (err) {
+          console.warn('Failed sending to peer:', peerId, err);
+        }
+      }
+    }
+
+    function attachConnectionHandlers(conn) {
+      conn.on('open', () => {
+        state.connections.set(conn.peer, conn);
+        // Send our nickname and known peer list to help mesh discovery
+        conn.send({
+          type: 'hello',
+          nickname: state.nickname,
+          peers: Array.from(state.knownPeers.entries())
+        });
+        updatePeerSummary();
+      });
+
+      conn.on('data', (data) => {
+        handleIncomingData(conn.peer, data);
+      });
+
+      conn.on('close', () => {
+        const leftNick = state.knownPeers.get(conn.peer);
+        state.connections.delete(conn.peer);
+        if (leftNick) {
+          state.knownPeers.delete(conn.peer);
+          appendSystemMessage(`${leftNick} left the room`);
+        }
+        renderPeersBar();
+        updatePeerSummary();
+      });
+
+      conn.on('error', (err) => {
+        console.warn('Connection error with peer:', conn.peer, err);
+      });
+    }
+
+    function connectToPeerIfNeeded(targetPeerId) {
+      if (!state.peer || targetPeerId === state.peer.id) return;
+      if (state.connections.has(targetPeerId)) return;
+      try {
+        const conn = state.peer.connect(targetPeerId, { reliable: true });
+        state.connections.set(targetPeerId, conn);
+        attachConnectionHandlers(conn);
+      } catch (err) {
+        console.warn('Could not connect to peer:', targetPeerId, err);
+      }
+    }
+
+    function updatePeerSummary() {
+      const count = state.knownPeers.size;
+      if (count > 0) {
+        setConnectionStatus('connected', `${count} ${count === 1 ? 'device' : 'devices'} connected`);
+      } else {
+        setConnectionStatus('connecting', `Room ${state.currentRoomCode} ready — waiting for others`);
+      }
+    }
+
+    function discoverRoomPeers(roomCode) {
+      if (!state.peer || state.peer.destroyed) return;
+      const roomPrefix = `${ROOM_PREFIX}${roomCode}-`;
+
+      // Try connecting to standard slot IDs & host slot so devices in the same 6-digit room find each other
+      const candidateSlots = ['host', 'p1', 'p2', 'p3', 'p4', 'p5'];
+      for (const slot of candidateSlots) {
+        const candidateId = `${roomPrefix}${slot}`;
+        if (candidateId !== state.peer.id) {
+          connectToPeerIfNeeded(candidateId);
+        }
+      }
+
+      // Also query PeerJS server list if supported by broker
+      if (typeof state.peer.listAllPeers === 'function') {
+        try {
+          state.peer.listAllPeers((peerIds) => {
+            if (!Array.isArray(peerIds)) return;
+            for (const pid of peerIds) {
+              if (pid.startsWith(roomPrefix) && pid !== state.peer.id) {
+                connectToPeerIfNeeded(pid);
+              }
+            }
+          });
+        } catch {
+          // Broker may disable listAllPeers; slot discovery + mesh gossip still connects peers
+        }
+      }
+    }
+
+    function enterChatRoom(roomCode) {
+      cleanupPeer();
+
+      state.currentRoomCode = roomCode;
+      state.inRoom = true;
+      state.knownPeers.clear();
+      state.incomingTransfers.clear();
+      state.outgoingTransfers.clear();
+      state.completedFiles.clear();
+
+      // Update URL query param for easy sharing/refresh without reloading
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('room', roomCode);
+        window.history.replaceState({}, '', url.toString());
+      } catch {}
+
+      dom.activeRoomCode.textContent = roomCode;
+      dom.activeUserNick.textContent = state.nickname;
+      dom.messagesContainer.innerHTML = `
+        <div class="flex justify-center my-2">
+          <div class="bg-[#fff5c4] text-[#54656f] text-[11px] sm:text-xs px-3.5 py-1.5 rounded-lg shadow-2xs text-center max-w-md border border-amber-200/70">
+            Joined Room <strong>${roomCode}</strong> as <strong>${escapeHtml(state.nickname)}</strong>. Share the 6-digit code or QR code to chat across devices.
+          </div>
+        </div>
+      `;
+
+      dom.lobbyView.classList.add('hidden');
+      dom.chatView.classList.remove('hidden');
+      dom.chatView.classList.add('flex');
+
+      setConnectionStatus('connecting', 'Initializing room connection...');
+      renderPeersBar();
+
+      // Register preferred host/slot ID first, fallback to random room-prefixed ID if taken
+      const preferredId = `${ROOM_PREFIX}${roomCode}-host`;
+      initPeerWithId(preferredId, roomCode, () => {
+        const fallbackId = `${ROOM_PREFIX}${roomCode}-${state.clientId}`;
+        initPeerWithId(fallbackId, roomCode, null);
+      });
+    }
+
+    function initPeerWithId(peerId, roomCode, onUnavailableFallback) {
+      if (!window.Peer) {
+        setConnectionStatus('disconnected', 'Peer library unavailable (check internet)');
+        showToast('WebRTC library could not load. Check connection.');
+        return;
+      }
+
+      const peer = new Peer(peerId, {
+        debug: 0,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:global.stun.twilio.com:3478' }
+          ]
+        }
+      });
+
+      state.peer = peer;
+
+      peer.on('open', () => {
+        if (!state.inRoom || state.currentRoomCode !== roomCode) return;
+        updatePeerSummary();
+        discoverRoomPeers(roomCode);
+
+        // Periodic discovery check for late-joining peers
+        clearInterval(enterChatRoom._discTimer);
+        enterChatRoom._discTimer = setInterval(() => {
+          if (state.inRoom && state.currentRoomCode === roomCode) {
+            discoverRoomPeers(roomCode);
+          }
+        }, 4000);
+      });
+
+      peer.on('connection', (conn) => {
+        if (!state.inRoom) {
+          conn.close();
+          return;
+        }
+        state.connections.set(conn.peer, conn);
+        attachConnectionHandlers(conn);
+      });
+
+      peer.on('error', (err) => {
+        if (err && err.type === 'unavailable-id' && typeof onUnavailableFallback === 'function') {
+          try { peer.destroy(); } catch {}
+          onUnavailableFallback();
+          return;
+        }
+        console.warn('Peer error:', err);
+        if (state.inRoom) {
+          setConnectionStatus('connecting', 'Reconnecting room signaling...');
+        }
+      });
+    }
+
+    function cleanupPeer() {
+      clearInterval(enterChatRoom._discTimer);
+      for (const [, conn] of state.connections.entries()) {
+        try { conn.close(); } catch {}
+      }
+      state.connections.clear();
+      if (state.peer) {
+        try { state.peer.destroy(); } catch {}
+        state.peer = null;
+      }
+    }
+
+    dom.leaveRoomBtn.addEventListener('click', () => {
+      state.inRoom = false;
+      cleanupPeer();
+      dom.chatView.classList.add('hidden');
+      dom.chatView.classList.remove('flex');
+      dom.lobbyView.classList.remove('hidden');
+      refreshLobbyRoom(state.currentRoomCode);
+      showToast('Left chat room');
+    });
+
+    // ==================== CHAT MESSAGES & TIMESTAMPS ====================
+    function appendSystemMessage(text) {
+      const wrap = document.createElement('div');
+      wrap.className = 'flex justify-center my-1.5';
+      wrap.innerHTML = `
+        <span class="bg-white/90 text-[#54656f] text-[11px] font-medium px-3 py-1 rounded-full shadow-2xs border border-black/5">
+          ${escapeHtml(text)}
+        </span>
+      `;
+      dom.messagesContainer.appendChild(wrap);
+      scrollMessagesToBottom();
+    }
+
+    function appendTextBubble({ senderNick, text, time, outgoing }) {
+      const row = document.createElement('div');
+      row.className = `flex ${outgoing ? 'justify-end' : 'justify-start'}`;
+
+      const bubbleClass = outgoing
+        ? 'bg-[#d9fdd3] text-[#111b21] rounded-tl-xl rounded-tr-sm rounded-bl-xl rounded-br-xl'
+        : 'bg-white text-[#111b21] rounded-tl-sm rounded-tr-xl rounded-bl-xl rounded-br-xl';
+
+      row.innerHTML = `
+        <div class="max-w-[82%] sm:max-w-[65%] px-3 py-2 shadow-2xs border border-black/5 ${bubbleClass}">
+          ${!outgoing ? `<div class="text-[11px] font-bold text-[#008069] mb-0.5">${escapeHtml(senderNick)}</div>` : ''}
+          <div class="flex items-end gap-2.5 flex-wrap">
+            <p class="text-sm whitespace-pre-wrap break-words leading-relaxed">${escapeHtml(text)}</p>
+            <span class="text-[10px] text-[#667781] ml-auto shrink-0 self-end">${escapeHtml(time)}</span>
+          </div>
+        </div>
+      `;
+
+      dom.messagesContainer.appendChild(row);
+      scrollMessagesToBottom();
+    }
+
+    // Send text message
+    dom.chatMessageForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendCurrentTextMessage();
+    });
+
+    dom.messageInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendCurrentTextMessage();
+      }
+    });
+
+    dom.messageInput.addEventListener('input', () => {
+      dom.messageInput.style.height = 'auto';
+      dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 128)}px`;
+    });
+
+    function sendCurrentTextMessage() {
+      const text = dom.messageInput.value.trim();
+      if (!text) return;
+
+      const time = formatTimeNow();
+      appendTextBubble({
+        senderNick: state.nickname,
+        text,
+        time,
+        outgoing: true
+      });
+
+      broadcastJson({
+        type: 'chat-text',
+        senderNick: state.nickname,
+        text,
+        time
+      });
+
+      dom.messageInput.value = '';
+      dom.messageInput.style.height = 'auto';
+      dom.messageInput.focus();
+    }
+
+    // Emoji picker setup
+    EMOJIS.forEach((emoji) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-9 h-9 rounded-lg hover:bg-black/10 flex items-center justify-center text-xl shrink-0 transition';
+      btn.textContent = emoji;
+      btn.addEventListener('click', () => {
+        dom.messageInput.value += emoji;
+        dom.messageInput.focus();
+      });
+      dom.emojiBar.appendChild(btn);
+    });
+
+    dom.emojiToggleBtn.addEventListener('click', () => {
+      dom.emojiBar.classList.toggle('hidden');
+    });
+
+    // ==================== MEDIA SHARING (PROGRESS %, CANCEL, DOWNLOAD) ====================
+    dom.attachMediaBtn.addEventListener('click', () => {
+      dom.mediaFileInput.click();
+    });
+
+    dom.mediaFileInput.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      dom.mediaFileInput.value = '';
+      if (files.length === 0) return;
+
+      if (state.connections.size === 0) {
+        showToast('No other device connected yet — share the 6-digit code or QR first');
+      }
+
+      for (const file of files) {
+        await sendFileToRoom(file);
+      }
+    });
+
+    async function sendFileToRoom(file) {
+      const fileId = `f_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const time = formatTimeNow();
+
+      state.outgoingTransfers.set(fileId, { cancelled: false });
+
+      // Render outgoing media bubble
+      const bubble = createOutgoingMediaBubble({
+        fileId,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type,
+        time
+      });
+      dom.messagesContainer.appendChild(bubble.row);
+      scrollMessagesToBottom();
+
+      // Announce file transfer to connected peers
+      broadcastJson({
+        type: 'file-offer',
+        fileId,
+        senderNick: state.nickname,
+        fileName: file.name,
+        fileSize: file.size,
+        mimeType: file.type || 'application/octet-stream',
+        totalChunks,
+        time
+      });
+
+      // Read & send chunks sequentially
+      for (let idx = 0; idx < totalChunks; idx++) {
+        const outState = state.outgoingTransfers.get(fileId);
+        if (!outState || outState.cancelled) {
+          bubble.setStatus('Cancelled');
+          return;
+        }
+
+        const start = idx * CHUNK_SIZE;
+        const end = Math.min(file.size, start + CHUNK_SIZE);
+        const sliceBuffer = await file.slice(start, end).arrayBuffer();
+
+        // Send binary chunk tagged with fileId & chunkIndex
+        for (const [, conn] of state.connections.entries()) {
+          if (conn && conn.open) {
+            try {
+              conn.send({
+                type: 'file-chunk',
+                fileId,
+                chunkIndex: idx,
+                totalChunks,
+                data: sliceBuffer
+              });
+            } catch (err) {
+              console.warn('Error sending chunk:', err);
+            }
+          }
+        }
+
+        const pct = Math.round(((idx + 1) / totalChunks) * 100);
+        bubble.setProgress(pct);
+
+        // Yield every 4 chunks so UI & peer connection stay responsive
+        if (idx % 4 === 0) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+
+      bubble.setComplete(file);
+    }
+
+    function createOutgoingMediaBubble({ fileId, fileName, fileSize, mimeType, time }) {
+      const row = document.createElement('div');
+      row.className = 'flex justify-end';
+
+      row.innerHTML = `
+        <div class="max-w-[85%] sm:max-w-[68%] w-72 bg-[#d9fdd3] text-[#111b21] rounded-tl-xl rounded-tr-sm rounded-bl-xl rounded-br-xl p-3 shadow-2xs border border-black/5">
+          <div class="flex items-start gap-2.5">
+            <div class="w-10 h-10 rounded-xl bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0 font-bold text-xs">
+              FILE
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-semibold truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</div>
+              <div class="text-[11px] text-[#54656f]">${formatBytes(fileSize)}</div>
+            </div>
+          </div>
+
+          <div class="mt-2.5">
+            <div class="flex items-center justify-between text-[11px] font-medium text-[#005c4b] mb-1">
+              <span class="status-label">Sending...</span>
+              <span class="pct-label font-mono">0%</span>
+            </div>
+            <div class="w-full h-2 bg-black/10 rounded-full overflow-hidden">
+              <div class="progress-bar h-full bg-[#008069] transition-all duration-150" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="preview-slot mt-2"></div>
+
+          <div class="mt-1.5 flex items-center justify-between">
+            <button type="button" class="cancel-out-btn text-[11px] font-semibold text-red-700 hover:underline">
+              Cancel Send
+            </button>
+            <span class="text-[10px] text-[#667781] ml-auto">${escapeHtml(time)}</span>
+          </div>
+        </div>
+      `;
+
+      const statusLabel = row.querySelector('.status-label');
+      const pctLabel = row.querySelector('.pct-label');
+      const progressBar = row.querySelector('.progress-bar');
+      const cancelBtn = row.querySelector('.cancel-out-btn');
+      const previewSlot = row.querySelector('.preview-slot');
+
+      cancelBtn.addEventListener('click', () => {
+        const entry = state.outgoingTransfers.get(fileId);
+        if (entry) entry.cancelled = true;
+        cancelBtn.remove();
+        statusLabel.textContent = 'Cancelled';
+        broadcastJson({ type: 'file-cancel', fileId });
+      });
+
+      return {
+        row,
+        setProgress(pct) {
+          pctLabel.textContent = `${pct}%`;
+          progressBar.style.width = `${pct}%`;
+        },
+        setStatus(text) {
+          statusLabel.textContent = text;
+          cancelBtn?.remove();
+        },
+        setComplete(fileObj) {
+          pctLabel.textContent = '100%';
+          progressBar.style.width = '100%';
+          statusLabel.textContent = 'Sent';
+          cancelBtn?.remove();
+          renderMediaPreviewInto(previewSlot, fileObj, mimeType);
+          scrollMessagesToBottom();
+        }
+      };
+    }
+
+    function createIncomingMediaBubble({ senderPeerId, fileId, senderNick, fileName, fileSize, mimeType, totalChunks, time }) {
+      const row = document.createElement('div');
+      row.className = 'flex justify-start';
+
+      row.innerHTML = `
+        <div class="max-w-[85%] sm:max-w-[70%] w-80 bg-white text-[#111b21] rounded-tl-sm rounded-tr-xl rounded-bl-xl rounded-br-xl p-3 shadow-2xs border border-black/5">
+          <div class="text-[11px] font-bold text-[#008069] mb-1">${escapeHtml(senderNick)}</div>
+
+          <div class="flex items-start gap-2.5">
+            <div class="relative w-10 h-10 rounded-xl bg-emerald-50 text-[#008069] flex items-center justify-center shrink-0 font-bold text-xs">
+              <span class="transfer-spinner absolute inset-0 rounded-xl border-2 border-[#008069]/30"></span>
+              <span>MEDIA</span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-semibold truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</div>
+              <div class="text-[11px] text-[#54656f]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</div>
+            </div>
+          </div>
+
+          <!-- Progress & Cancel Controls (visible while downloading) -->
+          <div class="transfer-controls mt-3 bg-[#f0f2f5] rounded-xl p-2.5 border border-[#e9edef]">
+            <div class="flex items-center justify-between text-xs font-semibold text-[#111b21] mb-1.5">
+              <span class="flex items-center gap-1.5">
+                <svg class="w-4 h-4 text-[#008069] animate-spin" fill="none" viewBox="0 0 24 24">
+                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                </svg>
+                <span class="dl-status">Receiving media...</span>
+              </span>
+              <span class="dl-pct font-mono text-[#008069]">0%</span>
+            </div>
+
+            <div class="w-full h-2.5 bg-gray-200 rounded-full overflow-hidden mb-2">
+              <div class="dl-bar h-full bg-[#00a884] transition-all duration-150" style="width: 0%"></div>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-[#54656f]">Cancel if you don't want this media</span>
+              <button
+                type="button"
+                class="cancel-dl-btn px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold border border-red-200 active:scale-95 transition"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+
+          <!-- Completed Preview & Download Slot -->
+          <div class="complete-slot hidden mt-2.5 space-y-2">
+            <div class="preview-box"></div>
+            <button
+              type="button"
+              class="download-file-btn w-full py-2 px-3 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white text-xs font-semibold shadow-2xs transition flex items-center justify-center gap-1.5"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+              </svg>
+              <span>Download to Device</span>
+            </button>
+          </div>
+
+          <!-- Cancelled Notice -->
+          <div class="cancelled-slot hidden mt-2 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg px-2.5 py-1.5">
+            Download cancelled — stopped receiving data.
+          </div>
+
+          <div class="mt-1.5 flex justify-end">
+            <span class="text-[10px] text-[#667781]">${escapeHtml(time)}</span>
+          </div>
+        </div>
+      `;
+
+      const controlsBox = row.querySelector('.transfer-controls');
+      const dlPct = row.querySelector('.dl-pct');
+      const dlBar = row.querySelector('.dl-bar');
+      const cancelBtn = row.querySelector('.cancel-dl-btn');
+      const completeSlot = row.querySelector('.complete-slot');
+      const previewBox = row.querySelector('.preview-box');
+      const downloadBtn = row.querySelector('.download-file-btn');
+      const cancelledSlot = row.querySelector('.cancelled-slot');
+      const spinner = row.querySelector('.transfer-spinner');
+
+      cancelBtn.addEventListener('click', () => {
+        const transfer = state.incomingTransfers.get(fileId);
+        if (!transfer || transfer.cancelled || transfer.completed) return;
+        transfer.cancelled = true;
+        transfer.chunks = null; // Release buffered chunks immediately
+
+        // Tell sender to stop sending this file
+        sendJsonToPeer(senderPeerId, { type: 'file-cancel', fileId });
+
+        controlsBox.classList.add('hidden');
+        cancelledSlot.classList.remove('hidden');
+        spinner?.remove();
+        showToast(`Cancelled "${fileName}"`);
+      });
+
+      downloadBtn.addEventListener('click', () => {
+        const stored = state.completedFiles.get(fileId);
+        if (!stored) {
+          showToast('File not available');
+          return;
+        }
+        triggerBlobDownload(stored.blob, stored.name);
+        showToast(`Downloading "${stored.name}"`);
+      });
+
+      return {
+        row,
+        updateProgress(receivedCount) {
+          const pct = Math.min(100, Math.round((receivedCount / totalChunks) * 100));
+          dlPct.textContent = `${pct}%`;
+          dlBar.style.width = `${pct}%`;
+        },
+        markCancelled() {
+          controlsBox.classList.add('hidden');
+          cancelledSlot.classList.remove('hidden');
+          spinner?.remove();
+        },
+        markCompleted(blob) {
+          dlPct.textContent = '100%';
+          dlBar.style.width = '100%';
+          controlsBox.classList.add('hidden');
+          completeSlot.classList.remove('hidden');
+          spinner?.remove();
+          renderMediaPreviewInto(previewBox, blob, mimeType);
+          scrollMessagesToBottom();
+        }
+      };
+    }
+
+    function renderMediaPreviewInto(container, blobOrFile, mimeType) {
+      if (!container || !blobOrFile) return;
+      const type = (mimeType || blobOrFile.type || '').toLowerCase();
+      const objectUrl = URL.createObjectURL(blobOrFile);
+
+      if (type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.src = objectUrl;
+        img.alt = blobOrFile.name || 'Shared image';
+        img.className = 'w-full max-h-56 object-cover rounded-xl border border-black/10';
+        container.appendChild(img);
+      } else if (type.startsWith('video/')) {
+        const video = document.createElement('video');
+        video.src = objectUrl;
+        video.controls = true;
+        video.className = 'w-full max-h-56 rounded-xl border border-black/10 bg-black';
+        container.appendChild(video);
+      } else if (type.startsWith('audio/')) {
+        const audio = document.createElement('audio');
+        audio.src = objectUrl;
+        audio.controls = true;
+        audio.className = 'w-full mt-1';
+        container.appendChild(audio);
+      }
+    }
+
+    function triggerBlobDownload(blob, fileName) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName || 'download';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    // ==================== INCOMING PEER DATA ROUTER ====================
+    function handleIncomingData(senderPeerId, payload) {
+      if (!payload || typeof payload !== 'object') return;
+
+      switch (payload.type) {
+        case 'hello': {
+          if (payload.nickname) {
+            const existed = state.knownPeers.has(senderPeerId);
+            state.knownPeers.set(senderPeerId, payload.nickname);
+            if (!existed) {
+              appendSystemMessage(`${payload.nickname} joined the room`);
+            }
+          }
+          // Connect to any additional peers shared by this peer for room mesh
+          if (Array.isArray(payload.peers)) {
+            for (const [peerId, nick] of payload.peers) {
+              if (peerId && peerId !== state.peer?.id) {
+                if (nick && !state.knownPeers.has(peerId)) {
+                  state.knownPeers.set(peerId, nick);
+                }
+                connectToPeerIfNeeded(peerId);
+              }
+            }
+          }
+          renderPeersBar();
+          updatePeerSummary();
+          break;
+        }
+
+        case 'nick-update': {
+          const oldNick = state.knownPeers.get(senderPeerId);
+          if (payload.nickname) {
+            state.knownPeers.set(senderPeerId, payload.nickname);
+            if (oldNick && oldNick !== payload.nickname) {
+              appendSystemMessage(`${oldNick} is now known as ${payload.nickname}`);
+            }
+            renderPeersBar();
+          }
+          break;
+        }
+
+        case 'chat-text': {
+          if (payload.nickname && !state.knownPeers.has(senderPeerId)) {
+            state.knownPeers.set(senderPeerId, payload.nickname);
+            renderPeersBar();
+          }
+          appendTextBubble({
+            senderNick: payload.senderNick || state.knownPeers.get(senderPeerId) || 'Peer',
+            text: payload.text || '',
+            time: payload.time || formatTimeNow(),
+            outgoing: false
+          });
+          break;
+        }
+
+        case 'file-offer': {
+          const senderNick = payload.senderNick || state.knownPeers.get(senderPeerId) || 'Peer';
+          const ui = createIncomingMediaBubble({
+            senderPeerId,
+            fileId: payload.fileId,
+            senderNick,
+            fileName: payload.fileName,
+            fileSize: payload.fileSize,
+            mimeType: payload.mimeType,
+            totalChunks: payload.totalChunks,
+            time: payload.time || formatTimeNow()
+          });
+
+          dom.messagesContainer.appendChild(ui.row);
+          scrollMessagesToBottom();
+
+          state.incomingTransfers.set(payload.fileId, {
+            fileId: payload.fileId,
+            fileName: payload.fileName,
+            fileSize: payload.fileSize,
+            mimeType: payload.mimeType,
+            totalChunks: payload.totalChunks,
+            chunks: new Array(payload.totalChunks).fill(null),
+            receivedCount: 0,
+            cancelled: false,
+            completed: false,
+            ui
+          });
+          break;
+        }
+
+        case 'file-chunk': {
+          const transfer = state.incomingTransfers.get(payload.fileId);
+          if (!transfer || transfer.cancelled || transfer.completed) {
+            // Ignore chunks for cancelled/completed files
+            return;
+          }
+
+          if (typeof payload.chunkIndex === 'number' && transfer.chunks[payload.chunkIndex] === null) {
+            transfer.chunks[payload.chunkIndex] = payload.data;
+            transfer.receivedCount++;
+            transfer.ui.updateProgress(transfer.receivedCount);
+
+            if (transfer.receivedCount >= transfer.totalChunks) {
+              transfer.completed = true;
+              const blob = new Blob(transfer.chunks, {
+                type: transfer.mimeType || 'application/octet-stream'
+              });
+              transfer.chunks = null;
+              state.completedFiles.set(transfer.fileId, {
+                blob,
+                name: transfer.fileName,
+                mimeType: transfer.mimeType
+              });
+              transfer.ui.markCompleted(blob);
+            }
+          }
+          break;
+        }
+
+        case 'file-cancel': {
+          // If remote recipient cancelled downloading, stop sending outgoing chunks for this fileId
+          const out = state.outgoingTransfers.get(payload.fileId);
+          if (out) {
+            out.cancelled = true;
+          }
+          // If remote sender cancelled sending, mark our incoming transfer cancelled
+          const inc = state.incomingTransfers.get(payload.fileId);
+          if (inc && !inc.completed) {
+            inc.cancelled = true;
+            inc.chunks = null;
+            inc.ui.markCancelled();
+          }
+          break;
+        }
+      }
+    }
+
+    // ==================== INITIALIZATION ====================
+    function initApp() {
+      updateNicknameUI();
+
+      // Check if opened via QR code or shared link (?room=XXXXXX)
+      let initialRoomFromUrl = '';
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const paramRoom = (params.get('room') || '').replace(/\D/g, '').slice(0, 6);
+        if (paramRoom.length === 6) {
+          initialRoomFromUrl = paramRoom;
+        }
+      } catch {}
+
+      refreshLobbyRoom(initialRoomFromUrl || null);
+
+      if (initialRoomFromUrl) {
+        dom.joinCodeInput.value = initialRoomFromUrl;
+        // Prompt nickname popup first before entering the scanned room
+        ensureNickname(() => enterChatRoom(initialRoomFromUrl));
+      }
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+    window.addEventListener('resize', () => {
+      if (!dom.lobbyView.classList.contains('hidden') && state.lobbyRoomCode) {
+        QRGenerator.renderToCanvas(dom.lobbyQrCanvas, getRoomInviteUrl(state.lobbyRoomCode));
+      }
+      if (!dom.qrModal.classList.contains('hidden') && state.currentRoomCode) {
+        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode));
+      }
+    });
+    window.addEventListener('beforeunload', () => {
+      cleanupPeer();
+    });
   </script>
 </body>
 </html>
