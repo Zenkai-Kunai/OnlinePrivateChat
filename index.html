@@ -8,8 +8,8 @@
   <!-- Tailwind CSS via CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
 
-  <!-- PeerJS for WebRTC DataChannel peer-to-peer transfer across devices -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <!-- MQTT over WebSockets for reliable cross-device room delivery -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 
   <!-- Google Font: Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -505,20 +505,27 @@
 
   <script>
     // ==================== CONFIGURATION & STATE ====================
-    const CHUNK_SIZE = 262144; // 256 KB per chunk for fast pipelined media transfer
+    const CHUNK_SIZE = 16384; // 16 KB chunks for reliable MQTT + P2P media streaming
     const PEER_PREFIX = 'pulsechat_room_v2_';
     const MAX_ROOM_SLOTS = 8;
     const ROOM_IDLE_RESET_MS = 30 * 60 * 1000; // Auto-reset room chat after 30 min idle
     const ROOM_STORE_PREFIX = 'pulsechat_room_store_v1_';
     const MAX_STORED_MSGS_PER_ROOM = 200;
+    const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
+    const MQTT_TOPIC_PREFIX = 'pulsechat-room-v1/';
+    const MQTT_KDF_SALT = new TextEncoder().encode('PULSECHAT_ROOM_SALT_V1');
 
     const EMOJIS = ['😀', '😂', '😍', '🥳', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😮', '😢', '📷', '🎵', '📎', '✅'];
 
     const state = {
       nickname: '',
+      clientId: `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
       lobbyRoomCode: '',
       currentRoomCode: '',
       pendingRoomCodeAfterNick: '',
+      mqttClient: null,
+      mqttConnected: false,
+      roomCryptoKey: null,
       peer: null,
       slotIndex: 0,
       connections: new Map(), // peerId -> DataConnection
@@ -671,6 +678,157 @@
       } catch (_) {
         return `?room=${encodeURIComponent(roomCode)}`;
       }
+    }
+
+    // ==================== ROOM CRYPTO & MQTT TRANSPORT ====================
+    async function deriveRoomCryptoKey(roomCode) {
+      if (!window.crypto || !window.crypto.subtle) return null;
+      try {
+        const enc = new TextEncoder();
+        const keyMaterial = await window.crypto.subtle.importKey(
+          'raw',
+          enc.encode(`pulsechat-room-${roomCode}`),
+          { name: 'PBKDF2' },
+          false,
+          ['deriveKey']
+        );
+        return await window.crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt: MQTT_KDF_SALT, iterations: 100000, hash: 'SHA-256' },
+          keyMaterial,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt', 'decrypt']
+        );
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function encryptRoomEnvelope(payloadObj, key) {
+      const baseEnvelope = {
+        senderId: state.clientId,
+        senderNick: state.nickname,
+        payload: payloadObj
+      };
+      if (!key || !window.crypto || !window.crypto.subtle) {
+        return JSON.stringify(baseEnvelope);
+      }
+      try {
+        const enc = new TextEncoder();
+        const iv = window.crypto.getRandomValues(new Uint8Array(12));
+        const cipherBuf = await window.crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv },
+          key,
+          enc.encode(JSON.stringify(baseEnvelope))
+        );
+        return JSON.stringify({
+          enc: 1,
+          senderId: state.clientId,
+          iv: Array.from(iv),
+          data: Array.from(new Uint8Array(cipherBuf))
+        });
+      } catch (_) {
+        return JSON.stringify(baseEnvelope);
+      }
+    }
+
+    async function decryptRoomEnvelope(rawStr, key) {
+      const parsed = JSON.parse(rawStr);
+      if (!parsed) return null;
+      if (parsed.enc === 1 && key && Array.isArray(parsed.iv) && Array.isArray(parsed.data) && window.crypto && window.crypto.subtle) {
+        try {
+          const iv = new Uint8Array(parsed.iv);
+          const data = new Uint8Array(parsed.data);
+          const plainBuf = await window.crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv },
+            key,
+            data
+          );
+          return JSON.parse(new TextDecoder().decode(plainBuf));
+        } catch (_) {
+          return null;
+        }
+      }
+      return parsed;
+    }
+
+    async function publishToRoomMqtt(payloadObj) {
+      const roomCode = state.currentRoomCode;
+      if (!roomCode) return false;
+      const client = state.mqttClient;
+      if (!client || !client.connected) return false;
+
+      try {
+        const encoded = await encryptRoomEnvelope(payloadObj, state.roomCryptoKey);
+        client.publish(`${MQTT_TOPIC_PREFIX}${roomCode}`, encoded, { qos: 1 });
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function setupMqttRoomTransport(roomCode) {
+      if (state.mqttClient) {
+        try {
+          state.mqttClient.end(true);
+        } catch (_) {}
+        state.mqttClient = null;
+      }
+      state.mqttConnected = false;
+      state.roomCryptoKey = await deriveRoomCryptoKey(roomCode);
+
+      if (typeof mqtt === 'undefined') {
+        refreshConnectionStatus();
+        return;
+      }
+
+      const client = mqtt.connect(MQTT_BROKER_URL, {
+        clientId: `${state.clientId}_${Math.random().toString(36).slice(2, 6)}`,
+        keepalive: 45,
+        reconnectPeriod: 2000,
+        connectTimeout: 25000,
+        clean: true
+      });
+      state.mqttClient = client;
+
+      client.on('connect', () => {
+        if (state.currentRoomCode !== roomCode) return;
+        state.mqttConnected = true;
+        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
+        client.subscribe(`${MQTT_TOPIC_PREFIX}${roomCode}`, { qos: 1 }, () => {
+          refreshConnectionStatus();
+          flushOutboxQueue();
+          publishToRoomMqtt({ type: 'peer-hello', nickname: state.nickname, time: formatTimeNow() });
+        });
+      });
+
+      client.on('message', async (_topic, messageBuf) => {
+        if (state.currentRoomCode !== roomCode) return;
+        try {
+          const decoded = await decryptRoomEnvelope(messageBuf.toString(), state.roomCryptoKey);
+          if (!decoded || !decoded.payload) return;
+          if (decoded.senderId && decoded.senderId === state.clientId) return;
+          handleIncomingData(decoded.senderId || 'mqtt-peer', decoded.payload);
+        } catch (_) {}
+      });
+
+      client.on('reconnect', () => {
+        if (state.currentRoomCode !== roomCode) return;
+        state.mqttConnected = false;
+        refreshConnectionStatus();
+      });
+
+      client.on('close', () => {
+        if (state.currentRoomCode !== roomCode) return;
+        state.mqttConnected = false;
+        refreshConnectionStatus();
+      });
+
+      client.on('error', () => {
+        if (state.currentRoomCode !== roomCode) return;
+        state.mqttConnected = false;
+        refreshConnectionStatus();
+      });
     }
 
     // ==================== 30-MINUTE ROOM MESSAGE STORE ====================
@@ -1169,6 +1327,7 @@
       } catch (_) {}
 
       initPeerConnection(0);
+      setupMqttRoomTransport(validCode);
       setTimeout(() => dom.messageInput.focus(), 80);
     }
 
@@ -1241,9 +1400,14 @@
         }
       }
 
+      if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
+        publishToRoomMqtt(obj);
+        return;
+      }
+
       let sentViaRelay = false;
       if (!sentViaDirectP2P && state.currentRoomCode) {
-        const senderId = state.peer ? state.peer.id : `guest_${state.nickname}`;
+        const senderId = state.clientId;
         const relayPacket = JSON.stringify({
           type: 'pulsechat-room-msg',
           roomCode: state.currentRoomCode,
@@ -1355,8 +1519,9 @@
     function flushOutboxQueue() {
       if (!state.outboxQueue.length) return;
       const openConns = getOpenConnections();
+      const hasMqtt = Boolean(state.mqttClient && state.mqttClient.connected);
       const hasOpenWs = state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
-      if (!openConns.length && !hasOpenWs) return;
+      if (!openConns.length && !hasMqtt && !hasOpenWs) return;
 
       const pending = state.outboxQueue.splice(0, state.outboxQueue.length);
       for (const item of pending) {
@@ -1528,12 +1693,15 @@
 
     function refreshConnectionStatus() {
       const openCount = getOpenConnections().length;
+      const hasMqtt = Boolean(state.mqttClient && state.mqttClient.connected);
       const hasRelayChannel = state.relayRoomChannels.size > 0 ||
         state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
 
       state.isConnectedToPeer = openCount > 0;
       if (openCount > 0) {
         setConnectionBadge('connected', openCount === 1 ? 'Connected (1 peer)' : `Connected (${openCount} peers)`);
+      } else if (hasMqtt) {
+        setConnectionBadge('connected', 'Connected • Room live');
       } else if (hasRelayChannel) {
         setConnectionBadge('connected', 'Room active • Ready to chat');
       } else if (state.peer && !state.peer.destroyed) {
@@ -1552,6 +1720,15 @@
       clearTimeout(state.reconnectTimer);
       state.announceTimer = null;
       state.reconnectTimer = null;
+
+      if (state.mqttClient) {
+        try {
+          state.mqttClient.end(true);
+        } catch (_) {}
+        state.mqttClient = null;
+      }
+      state.mqttConnected = false;
+      state.roomCryptoKey = null;
 
       if (state.roomChannel) {
         try {
@@ -1900,25 +2077,33 @@
             binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
           }
           const b64 = btoa(binary);
-          const relayPacket = JSON.stringify({
-            type: 'pulsechat-room-msg',
-            roomCode: state.currentRoomCode,
-            senderId: state.peer ? state.peer.id : `guest_${state.nickname}`,
-            payload: {
-              type: 'file-chunk-b64',
-              fileId,
-              chunkIndex,
-              totalChunks,
-              dataB64: b64
-            }
-          });
+          const chunkMsg = {
+            type: 'file-chunk-b64',
+            fileId,
+            chunkIndex,
+            totalChunks,
+            dataB64: b64
+          };
 
-          for (const ws of state.signalingSockets) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-              try {
-                ws.send(relayPacket);
-                sentToAtLeastOne = true;
-              } catch (_) {}
+          if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
+            await publishToRoomMqtt(chunkMsg);
+            sentToAtLeastOne = true;
+            await new Promise((r) => setTimeout(r, 35));
+          } else {
+            const relayPacket = JSON.stringify({
+              type: 'pulsechat-room-msg',
+              roomCode: state.currentRoomCode,
+              senderId: state.clientId,
+              payload: chunkMsg
+            });
+
+            for (const ws of state.signalingSockets) {
+              if (ws && ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(relayPacket);
+                  sentToAtLeastOne = true;
+                } catch (_) {}
+              }
             }
           }
         }
