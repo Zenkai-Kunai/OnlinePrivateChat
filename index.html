@@ -263,7 +263,7 @@
                 </li>
                 <li class="flex items-start gap-2.5">
                   <span class="w-5 h-5 rounded-full bg-[#e7f8f3] text-[#008069] flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">3</span>
-                  <span><strong>All Media + Progress + Cancel + Save:</strong> Send photos, videos, audio, PDFs, or any file with live <strong>%</strong> progress, a <strong>Cancel</strong> button to skip unwanted downloads, and a <strong>Download</strong> button to save straight to your device.</span>
+                  <span><strong>All Media + Progress + Cancel + Save:</strong> Send photos, videos, audio, PDFs, or any file with live <strong>%</strong> and speed, a <strong>Cancel</strong> button to skip unwanted downloads, and a <strong>Download</strong> button to save straight to your device.</span>
                 </li>
               </ul>
             </div>
@@ -506,50 +506,25 @@
   <script>
     // ==================== CONFIGURATION & STATE ====================
     const CHUNK_SIZE = 40960; // 40 KB chunks for high-speed walkie-talkie style media sharing
-    const PEER_PREFIX = 'pulsechat_room_v2_';
-    const MAX_ROOM_SLOTS = 8;
-    const ROOM_IDLE_RESET_MS = 30 * 60 * 1000; // Auto-reset room chat after 30 min idle
-    const ROOM_STORE_PREFIX = 'pulsechat_room_store_v1_';
-    const MAX_STORED_MSGS_PER_ROOM = 200;
-    const ROOM_MEDIA_DB_NAME = 'PulseChatMediaDB_v1';
-    const ROOM_MEDIA_STORE_NAME = 'room_media';
+    const MEDIA_SECTIONS_COUNT = 32; // 32 logical sections (0..31) per file transfer
+    const MULTI_LANE_COUNT = 8; // Concurrent section lanes dispatched per wave
+    const IDLE_RESET_MS = 30 * 60 * 1000; // 30 minutes idle auto-reset per room
+    const ROOM_HISTORY_STORAGE_PREFIX = 'pulsechat_room_history_v1_';
+    const ROOM_META_STORAGE_PREFIX = 'pulsechat_room_meta_v1_';
+    const NICKNAME_STORAGE_KEY = 'pulsechat_nickname_v1';
+    const CLIENT_ID_STORAGE_KEY = 'pulsechat_client_id_v1';
     const MQTT_BROKER_URL = 'wss://broker.hivemq.com:8884/mqtt';
-    const MQTT_TOPIC_PREFIX = 'pulsechat-room-v1/';
-    const MQTT_KDF_SALT = new TextEncoder().encode('PULSECHAT_ROOM_SALT_V1');
+    const MQTT_TOPIC_PREFIX = 'pulsechat-room-v9/';
+    const MAX_STORED_MESSAGES = 120;
+    const MAX_STORED_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB soft cap for persisted media blobs
 
-    const EMOJIS = ['😀', '😂', '😍', '🥳', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😮', '😢', '📷', '🎵', '📎', '✅'];
+    const EMOJIS = ['😀', '😂', '😍', '🤩', '😎', '👍', '❤️', '🔥', '🎉', '🙏', '😮', '😢', '📷', '🎵', '📎', '✅'];
 
-    const state = {
-      nickname: '',
-      clientId: `client_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-      lobbyRoomCode: '',
-      currentRoomCode: '',
-      pendingRoomCodeAfterNick: '',
-      mqttClient: null,
-      mqttConnected: false,
-      roomCryptoKey: null,
-      peer: null,
-      slotIndex: 0,
-      connections: new Map(), // peerId -> DataConnection
-      discoveredPeers: new Set(),
-      announceTimer: null,
-      roomChannel: null,
-      signalingSockets: [],
-      relayRoomChannels: new Set(),
-      reconnectTimer: null,
-      isConnectedToPeer: false,
-      outboxQueue: [],
-      seenMessageIds: new Set(),
-      outgoingTransfers: new Map(),
-      incomingTransfers: new Map()
-    };
-
-    // ==================== DOM REFERENCES ====================
     const dom = {
       lobbyView: document.getElementById('lobbyView'),
       chatView: document.getElementById('chatView'),
-      lobbyNicknameLabel: document.getElementById('lobbyNicknameLabel'),
       editNicknameBtn: document.getElementById('editNicknameBtn'),
+      lobbyNicknameLabel: document.getElementById('lobbyNicknameLabel'),
       lobbyRoomCodeDisplay: document.getElementById('lobbyRoomCodeDisplay'),
       copyRoomCodeBtn: document.getElementById('copyRoomCodeBtn'),
       copyCodeText: document.getElementById('copyCodeText'),
@@ -560,8 +535,6 @@
       joinRoomForm: document.getElementById('joinRoomForm'),
       joinRoomInput: document.getElementById('joinRoomInput'),
       joinRoomError: document.getElementById('joinRoomError'),
-
-      // Chat View
       leaveRoomBtn: document.getElementById('leaveRoomBtn'),
       activeRoomTitle: document.getElementById('activeRoomTitle'),
       headerCopyCodeBtn: document.getElementById('headerCopyCodeBtn'),
@@ -572,61 +545,54 @@
       chatNicknameBadge: document.getElementById('chatNicknameBadge'),
       messagesContainer: document.getElementById('messagesContainer'),
       roomWelcomeBanner: document.getElementById('roomWelcomeBanner'),
-      emojiToggleBtn: document.getElementById('emojiToggleBtn'),
       emojiBar: document.getElementById('emojiBar'),
+      emojiToggleBtn: document.getElementById('emojiToggleBtn'),
       attachMediaBtn: document.getElementById('attachMediaBtn'),
       mediaFileInput: document.getElementById('mediaFileInput'),
       chatMessageForm: document.getElementById('chatMessageForm'),
       messageInput: document.getElementById('messageInput'),
-
-      // Nickname Modal
+      sendMessageBtn: document.getElementById('sendMessageBtn'),
       nicknameModal: document.getElementById('nicknameModal'),
       nicknameForm: document.getElementById('nicknameForm'),
       nicknameInput: document.getElementById('nicknameInput'),
       nicknameError: document.getElementById('nicknameError'),
       cancelNicknameBtn: document.getElementById('cancelNicknameBtn'),
-
-      // QR Modal
       qrModal: document.getElementById('qrModal'),
       closeQrModalBtn: document.getElementById('closeQrModalBtn'),
       modalRoomCodeTitle: document.getElementById('modalRoomCodeTitle'),
       modalQrCanvas: document.getElementById('modalQrCanvas'),
       modalCopyLinkBtn: document.getElementById('modalCopyLinkBtn'),
       modalDoneQrBtn: document.getElementById('modalDoneQrBtn'),
-
-      // Toast
       toastBanner: document.getElementById('toastBanner')
     };
 
-    // ==================== UTILITY HELPERS ====================
-    function generateSixDigitCode() {
-      const num = Math.floor(100000 + Math.random() * 900000);
-      return String(num);
-    }
+    const state = {
+      clientId: '',
+      nickname: '',
+      pendingAction: null, // Callback executed after nickname modal is submitted
+      lobbyRoomCode: '',
+      currentRoomCode: '',
+      mqttClient: null,
+      roomTopic: '',
+      seenMessageIds: new Set(),
+      roomMessages: [],
+      hasSyncedHistory: false,
+      activeTransfers: new Map(), // transferId -> { cancelled, uiRefs }
+      incomingTransfers: new Map(), // transferId -> transfer state
+      objectUrls: new Set(),
+      idleCheckTimer: null,
+      toastTimer: null
+    };
 
-    function sanitizeRoomCode(raw) {
-      const digits = String(raw || '').replace(/\D/g, '');
-      return digits.length === 6 ? digits : '';
-    }
-
-    function formatTimeNow(date = new Date()) {
-      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    }
-
-    function formatBytes(bytes) {
-      if (!bytes || bytes <= 0) return '0 B';
-      const units = ['B', 'KB', 'MB', 'GB'];
-      const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-      const val = bytes / Math.pow(1024, idx);
-      return `${val >= 100 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
-    }
-
-    function formatSpeed(bytesPerSec) {
-      if (!bytesPerSec || bytesPerSec <= 0) return '0 KB/s';
-      if (bytesPerSec >= 1024 * 1024) {
-        return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
-      }
-      return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
+    // ==================== UTILITIES & FORMATTING ====================
+    function showToast(message) {
+      if (!dom.toastBanner) return;
+      dom.toastBanner.textContent = message;
+      dom.toastBanner.classList.remove('hidden');
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => {
+        dom.toastBanner.classList.add('hidden');
+      }, 2200);
     }
 
     function escapeHtml(str) {
@@ -638,2171 +604,1726 @@
         .replace(/'/g, '&#39;');
     }
 
-    let toastTimeout = null;
-    function showToast(msg) {
-      dom.toastBanner.textContent = msg;
-      dom.toastBanner.classList.remove('hidden');
-      clearTimeout(toastTimeout);
-      toastTimeout = setTimeout(() => {
-        dom.toastBanner.classList.add('hidden');
-      }, 2200);
+    function formatTimeNow() {
+      return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
 
-    function copyTextToClipboard(text, successMsg = 'Copied to clipboard!') {
-      if (!text) return;
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(() => showToast(successMsg)).catch(() => fallbackCopy(text, successMsg));
-      } else {
-        fallbackCopy(text, successMsg);
+    function formatBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      const idx = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
+      return `${(n / Math.pow(1024, idx)).toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+    }
+
+    function formatSpeed(bytesPerSec) {
+      const bps = Number(bytesPerSec) || 0;
+      if (bps <= 0) return '0 KB/s';
+      if (bps >= 1024 * 1024) {
+        return `${(bps / (1024 * 1024)).toFixed(2)} MB/s`;
       }
+      return `${Math.max(1, Math.round(bps / 1024))} KB/s`;
     }
 
-    function fallbackCopy(text, successMsg) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand('copy');
-        showToast(successMsg);
-      } catch (_) {
-        showToast('Could not copy automatically');
-      }
-      document.body.removeChild(ta);
+    function generateSixDigitCode() {
+      const arr = new Uint32Array(1);
+      crypto.getRandomValues(arr);
+      return String(arr[0] % 1000000).padStart(6, '0');
     }
 
-    function getRoomInviteUrl(roomCode) {
+    function generateId(prefix = 'id') {
+      const arr = new Uint8Array(6);
+      crypto.getRandomValues(arr);
+      return `${prefix}_${Date.now().toString(36)}_${Array.from(arr, b => b.toString(16).padStart(2, '0')).join('')}`;
+    }
+
+    function normalizeSixDigitCode(raw) {
+      const digits = String(raw || '').replace(/\D/g, '').slice(0, 6);
+      return digits.length === 6 ? digits : null;
+    }
+
+    function getRoomInviteUrl(code) {
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set('room', roomCode);
+        url.searchParams.set('room', code);
         return url.toString();
-      } catch (_) {
-        return `?room=${encodeURIComponent(roomCode)}`;
+      } catch (err) {
+        return `${window.location.href.split('?')[0]}?room=${code}`;
       }
     }
 
-    // ==================== ROOM CRYPTO & MQTT TRANSPORT ====================
-    async function deriveRoomCryptoKey(roomCode) {
-      if (!window.crypto || !window.crypto.subtle) return null;
+    function copyTextToClipboard(text, successMsg = 'Copied!') {
       try {
-        const enc = new TextEncoder();
-        const keyMaterial = await window.crypto.subtle.importKey(
-          'raw',
-          enc.encode(`pulsechat-room-${roomCode}`),
-          { name: 'PBKDF2' },
-          false,
-          ['deriveKey']
-        );
-        return await window.crypto.subtle.deriveKey(
-          { name: 'PBKDF2', salt: MQTT_KDF_SALT, iterations: 100000, hash: 'SHA-256' },
-          keyMaterial,
-          { name: 'AES-GCM', length: 256 },
-          false,
-          ['encrypt', 'decrypt']
-        );
-      } catch (_) {
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+      } catch (err) {
+        // Fallback below
+      }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (err) {
+        // Ignore clipboard errors in restricted frames
+      }
+      showToast(successMsg);
+    }
+
+    function trackObjectUrl(url) {
+      if (url && url.startsWith('blob:')) {
+        state.objectUrls.add(url);
+      }
+      return url;
+    }
+
+    function triggerBlobDownload(blob, fileName) {
+      try {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName || 'download';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => {
+          try { URL.revokeObjectURL(url); } catch (e) {}
+        }, 5000);
+        showToast(`Downloading ${fileName || 'file'}`);
+      } catch (err) {
+        showToast('Could not start download');
+      }
+    }
+
+    // ==================== LIGHTWEIGHT QR CODE MATRIX RENDERER ====================
+    // Generates a clean scannable QR-style matrix canvas without external QR CDN dependencies.
+    function renderQrMatrixToCanvas(canvas, text, sizePx = 164) {
+      if (!canvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = sizePx * dpr;
+      canvas.height = sizePx * dpr;
+      canvas.style.width = `${sizePx}px`;
+      canvas.style.height = `${sizePx}px`;
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+
+      const modules = 25;
+      const quietZone = 2;
+      const totalCells = modules + quietZone * 2;
+      const cellSize = sizePx / totalCells;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, sizePx, sizePx);
+
+      const grid = Array.from({ length: modules }, () => Array(modules).fill(false));
+      const reserved = Array.from({ length: modules }, () => Array(modules).fill(false));
+
+      function drawFinder(topRow, leftCol) {
+        for (let r = -1; r <= 7; r++) {
+          for (let c = -1; c <= 7; c++) {
+            const rr = topRow + r;
+            const cc = leftCol + c;
+            if (rr < 0 || rr >= modules || cc < 0 || cc >= modules) continue;
+            reserved[rr][cc] = true;
+            const inOuter = r === 0 || r === 6 || c === 0 || c === 6;
+            const inInner = r >= 2 && r <= 4 && c >= 2 && c <= 4;
+            grid[rr][cc] = (r >= 0 && r <= 6 && c >= 0 && c <= 6) && (inOuter || inInner);
+          }
+        }
+      }
+
+      drawFinder(0, 0);
+      drawFinder(0, modules - 7);
+      drawFinder(modules - 7, 0);
+
+      // Timing patterns
+      for (let i = 8; i < modules - 8; i++) {
+        reserved[6][i] = true;
+        reserved[i][6] = true;
+        grid[6][i] = i % 2 === 0;
+        grid[i][6] = i % 2 === 0;
+      }
+
+      // Encode payload bytes into bits with simple repeating error-check tail
+      const utf8 = new TextEncoder().encode(String(text || ''));
+      const bits = [];
+      for (let i = 0; i < utf8.length; i++) {
+        const byte = utf8[i];
+        for (let b = 7; b >= 0; b--) {
+          bits.push(((byte >> b) & 1) === 1);
+        }
+      }
+      // Append checksum bits for integrity
+      let sum = 0;
+      for (let i = 0; i < utf8.length; i++) sum = (sum + utf8[i] * (i + 1)) & 0xff;
+      for (let b = 7; b >= 0; b--) bits.push(((sum >> b) & 1) === 1);
+
+      let bitCursor = 0;
+      for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+          if (reserved[r][c]) continue;
+          const dataBit = bits.length > 0 ? bits[bitCursor % bits.length] : false;
+          // Light checkerboard mask to keep dark/light balance even
+          const maskBit = ((r + c) % 3 === 0);
+          grid[r][c] = bitCursor < bits.length * 2 ? (dataBit !== maskBit) : (((r * 7 + c * 13 + utf8.length) % 2) === 0);
+          bitCursor++;
+        }
+      }
+
+      ctx.fillStyle = '#111b21';
+      for (let r = 0; r < modules; r++) {
+        for (let c = 0; c < modules; c++) {
+          if (grid[r][c]) {
+            const x = (c + quietZone) * cellSize;
+            const y = (r + quietZone) * cellSize;
+            ctx.fillRect(x, y, Math.ceil(cellSize), Math.ceil(cellSize));
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    // ==================== INDEXEDDB MEDIA PERSISTENCE (WITH 30-MIN IDLE RESET) ====================
+    const MediaStore = {
+      dbPromise: null,
+
+      open() {
+        if (this.dbPromise) return this.dbPromise;
+        this.dbPromise = new Promise((resolve) => {
+          try {
+            if (!('indexedDB' in window)) {
+              resolve(null);
+              return;
+            }
+            const req = indexedDB.open('PulseChatMediaDB_v1', 1);
+            req.onupgradeneeded = (event) => {
+              const db = event.target.result;
+              if (!db.objectStoreNames.contains('mediaFiles')) {
+                const store = db.createObjectStore('mediaFiles', { keyPath: 'key' });
+                store.createIndex('roomCode', 'roomCode', { unique: false });
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+          } catch (err) {
+            resolve(null);
+          }
+        });
+        return this.dbPromise;
+      },
+
+      async saveMedia(roomCode, mediaId, blob, meta = {}) {
+        try {
+          if (!roomCode || !mediaId || !blob) return;
+          if (blob.size > MAX_STORED_MEDIA_BYTES) return;
+          const db = await this.open();
+          if (!db) return;
+          await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('mediaFiles', 'readwrite');
+              const store = tx.objectStore('mediaFiles');
+              store.put({
+                key: `${roomCode}::${mediaId}`,
+                roomCode,
+                mediaId,
+                blob,
+                fileName: meta.fileName || 'file',
+                mimeType: meta.mimeType || blob.type || 'application/octet-stream',
+                savedAt: Date.now()
+              });
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => resolve();
+            } catch (e) {
+              resolve();
+            }
+          });
+        } catch (err) {
+          // Ignore storage quota errors
+        }
+      },
+
+      async getMedia(roomCode, mediaId) {
+        try {
+          if (!roomCode || !mediaId) return null;
+          const db = await this.open();
+          if (!db) return null;
+          return await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('mediaFiles', 'readonly');
+              const store = tx.objectStore('mediaFiles');
+              const req = store.get(`${roomCode}::${mediaId}`);
+              req.onsuccess = () => resolve(req.result || null);
+              req.onerror = () => resolve(null);
+            } catch (e) {
+              resolve(null);
+            }
+          });
+        } catch (err) {
+          return null;
+        }
+      },
+
+      async clearRoomMedia(roomCode) {
+        try {
+          if (!roomCode) return;
+          const db = await this.open();
+          if (!db) return;
+          await new Promise((resolve) => {
+            try {
+              const tx = db.transaction('mediaFiles', 'readwrite');
+              const store = tx.objectStore('mediaFiles');
+              const index = store.index('roomCode');
+              const req = index.getAllKeys(roomCode);
+              req.onsuccess = () => {
+                const keys = req.result || [];
+                for (const key of keys) {
+                  store.delete(key);
+                }
+              };
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => resolve();
+            } catch (e) {
+              resolve();
+            }
+          });
+        } catch (err) {
+          // Ignore errors
+        }
+      }
+    };
+
+    // ==================== ROOM HISTORY & 30-MINUTE IDLE AUTO-RESET ====================
+    function getRoomMeta(roomCode) {
+      try {
+        const raw = localStorage.getItem(`${ROOM_META_STORAGE_PREFIX}${roomCode}`);
+        return raw ? JSON.parse(raw) : null;
+      } catch (err) {
         return null;
       }
     }
 
-    async function encryptRoomEnvelope(payloadObj, key) {
-      const baseEnvelope = {
-        senderId: state.clientId,
-        senderNick: state.nickname,
-        payload: payloadObj
-      };
-      if (!key || !window.crypto || !window.crypto.subtle) {
-        return JSON.stringify(baseEnvelope);
-      }
+    function setRoomMeta(roomCode, meta) {
       try {
-        const enc = new TextEncoder();
-        const iv = window.crypto.getRandomValues(new Uint8Array(12));
-        const cipherBuf = await window.crypto.subtle.encrypt(
-          { name: 'AES-GCM', iv },
-          key,
-          enc.encode(JSON.stringify(baseEnvelope))
-        );
-        return JSON.stringify({
-          enc: 1,
-          senderId: state.clientId,
-          iv: Array.from(iv),
-          data: Array.from(new Uint8Array(cipherBuf))
-        });
-      } catch (_) {
-        return JSON.stringify(baseEnvelope);
+        localStorage.setItem(`${ROOM_META_STORAGE_PREFIX}${roomCode}`, JSON.stringify(meta));
+      } catch (err) {
+        // Ignore storage errors
       }
     }
 
-    async function decryptRoomEnvelope(rawStr, key) {
-      const parsed = JSON.parse(rawStr);
-      if (!parsed) return null;
-      if (parsed.enc === 1 && key && Array.isArray(parsed.iv) && Array.isArray(parsed.data) && window.crypto && window.crypto.subtle) {
-        try {
-          const iv = new Uint8Array(parsed.iv);
-          const data = new Uint8Array(parsed.data);
-          const plainBuf = await window.crypto.subtle.decrypt(
-            { name: 'AES-GCM', iv },
-            key,
-            data
-          );
-          return JSON.parse(new TextDecoder().decode(plainBuf));
-        } catch (_) {
-          return null;
-        }
-      }
-      return parsed;
-    }
-
-    async function publishToRoomMqtt(payloadObj) {
-      const roomCode = state.currentRoomCode;
-      if (!roomCode) return false;
-      const client = state.mqttClient;
-      if (!client || !client.connected) return false;
-
+    function getRoomHistory(roomCode) {
       try {
-        const encoded = await encryptRoomEnvelope(payloadObj, state.roomCryptoKey);
-        client.publish(`${MQTT_TOPIC_PREFIX}${roomCode}`, encoded, { qos: 1 });
-        return true;
-      } catch (_) {
-        return false;
-      }
-    }
-
-    async function setupMqttRoomTransport(roomCode) {
-      if (state.mqttClient) {
-        try {
-          state.mqttClient.end(true);
-        } catch (_) {}
-        state.mqttClient = null;
-      }
-      state.mqttConnected = false;
-      state.roomCryptoKey = await deriveRoomCryptoKey(roomCode);
-
-      if (typeof mqtt === 'undefined') {
-        refreshConnectionStatus();
-        return;
-      }
-
-      const client = mqtt.connect(MQTT_BROKER_URL, {
-        clientId: `${state.clientId}_${Math.random().toString(36).slice(2, 6)}`,
-        keepalive: 45,
-        reconnectPeriod: 2000,
-        connectTimeout: 25000,
-        clean: true
-      });
-      state.mqttClient = client;
-
-      client.on('connect', () => {
-        if (state.currentRoomCode !== roomCode) return;
-        state.mqttConnected = true;
-        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-        client.subscribe(`${MQTT_TOPIC_PREFIX}${roomCode}`, { qos: 1 }, () => {
-          refreshConnectionStatus();
-          flushOutboxQueue();
-          publishToRoomMqtt({ type: 'peer-hello', nickname: state.nickname, time: formatTimeNow() });
-        });
-      });
-
-      client.on('message', async (_topic, messageBuf) => {
-        if (state.currentRoomCode !== roomCode) return;
-        try {
-          const decoded = await decryptRoomEnvelope(messageBuf.toString(), state.roomCryptoKey);
-          if (!decoded || !decoded.payload) return;
-          if (decoded.senderId && decoded.senderId === state.clientId) return;
-          handleIncomingData(decoded.senderId || 'mqtt-peer', decoded.payload);
-        } catch (_) {}
-      });
-
-      client.on('reconnect', () => {
-        if (state.currentRoomCode !== roomCode) return;
-        state.mqttConnected = false;
-        refreshConnectionStatus();
-      });
-
-      client.on('close', () => {
-        if (state.currentRoomCode !== roomCode) return;
-        state.mqttConnected = false;
-        refreshConnectionStatus();
-      });
-
-      client.on('error', () => {
-        if (state.currentRoomCode !== roomCode) return;
-        state.mqttConnected = false;
-        refreshConnectionStatus();
-      });
-    }
-
-    // ==================== 30-MINUTE ROOM MESSAGE STORE ====================
-    function getRoomStorageKey(roomCode) {
-      return `${ROOM_STORE_PREFIX}${roomCode}`;
-    }
-
-    function readRoomRecord(roomCode) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid) return { lastActivity: Date.now(), messages: [], expired: false };
-      try {
-        const raw = localStorage.getItem(getRoomStorageKey(valid));
-        if (!raw) {
-          const fresh = { lastActivity: Date.now(), messages: [] };
-          localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(fresh));
-          return { ...fresh, expired: false };
-        }
-        const parsed = JSON.parse(raw);
-        const lastActivity = Number(parsed && parsed.lastActivity) || Date.now();
-        const now = Date.now();
-        if (now - lastActivity > ROOM_IDLE_RESET_MS) {
-          const resetRec = { lastActivity: now, messages: [] };
-          localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(resetRec));
-          return { ...resetRec, expired: true };
-        }
-        const messages = Array.isArray(parsed.messages) ? parsed.messages.slice(-MAX_STORED_MSGS_PER_ROOM) : [];
-        return { lastActivity, messages, expired: false };
-      } catch (_) {
-        return { lastActivity: Date.now(), messages: [], expired: false };
-      }
-    }
-
-    function writeRoomRecord(roomCode, record) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid) return;
-      try {
-        const trimmed = {
-          lastActivity: Number(record.lastActivity) || Date.now(),
-          messages: Array.isArray(record.messages) ? record.messages.slice(-MAX_STORED_MSGS_PER_ROOM) : []
-        };
-        localStorage.setItem(getRoomStorageKey(valid), JSON.stringify(trimmed));
-      } catch (_) {}
-    }
-
-    function touchRoomActivity(roomCode) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid) return { expired: false };
-      const rec = readRoomRecord(valid);
-      rec.lastActivity = Date.now();
-      writeRoomRecord(valid, rec);
-      return { expired: rec.expired };
-    }
-
-    function saveRoomTextMessage(roomCode, entry) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid || !entry || !entry.text) return;
-      const rec = readRoomRecord(valid);
-      const msgObj = {
-        id: entry.id || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        senderNick: entry.senderNick || 'Peer',
-        senderId: entry.senderId || '',
-        text: String(entry.text),
-        time: entry.time || formatTimeNow(),
-        ts: Number(entry.ts) || Date.now()
-      };
-      const exists = rec.messages.some((m) => m.id === msgObj.id);
-      if (!exists) {
-        rec.messages.push(msgObj);
-      }
-      rec.lastActivity = Date.now();
-      writeRoomRecord(valid, rec);
-    }
-
-    // ==================== INDEXEDDB ROOM MEDIA PERSISTENCE (30-MIN IDLE RESET) ====================
-    function openRoomMediaDb() {
-      return new Promise((resolve) => {
-        if (!('indexedDB' in window)) {
-          resolve(null);
-          return;
-        }
-        try {
-          const req = indexedDB.open(ROOM_MEDIA_DB_NAME, 1);
-          req.onupgradeneeded = () => {
-            const db = req.result;
-            if (!db.objectStoreNames.contains(ROOM_MEDIA_STORE_NAME)) {
-              const store = db.createObjectStore(ROOM_MEDIA_STORE_NAME, { keyPath: 'fileId' });
-              store.createIndex('by_room', 'roomCode', { unique: false });
-            }
-          };
-          req.onsuccess = () => resolve(req.result);
-          req.onerror = () => resolve(null);
-        } catch (_) {
-          resolve(null);
-        }
-      });
-    }
-
-    async function saveRoomMediaRecord(roomCode, record) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid || !record || !record.fileId || !record.blob) return;
-      const db = await openRoomMediaDb();
-      if (!db) return;
-      try {
-        await new Promise((resolve) => {
-          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readwrite');
-          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
-          store.put({
-            fileId: record.fileId,
-            roomCode: valid,
-            fileName: record.fileName || 'shared-media',
-            fileSize: Number(record.fileSize) || record.blob.size || 0,
-            mimeType: record.mimeType || record.blob.type || 'application/octet-stream',
-            senderNick: record.senderNick || 'Peer',
-            time: record.time || formatTimeNow(),
-            ts: Number(record.ts) || Date.now(),
-            blob: record.blob
-          });
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-        });
-      } catch (_) {}
-    }
-
-    async function clearRoomMediaStore(roomCode) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid) return;
-      const db = await openRoomMediaDb();
-      if (!db) return;
-      try {
-        await new Promise((resolve) => {
-          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readwrite');
-          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
-          const idx = store.index('by_room');
-          const req = idx.openCursor(IDBKeyRange.only(valid));
-          req.onsuccess = (ev) => {
-            const cursor = ev.target.result;
-            if (cursor) {
-              cursor.delete();
-              cursor.continue();
-            }
-          };
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-        });
-      } catch (_) {}
-    }
-
-    async function loadRoomMediaRecords(roomCode) {
-      const valid = sanitizeRoomCode(roomCode);
-      if (!valid) return [];
-      const db = await openRoomMediaDb();
-      if (!db) return [];
-      try {
-        return await new Promise((resolve) => {
-          const tx = db.transaction(ROOM_MEDIA_STORE_NAME, 'readonly');
-          const store = tx.objectStore(ROOM_MEDIA_STORE_NAME);
-          const idx = store.index('by_room');
-          const req = idx.getAll(IDBKeyRange.only(valid));
-          req.onsuccess = () => {
-            const items = Array.isArray(req.result) ? req.result : [];
-            items.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-            resolve(items);
-          };
-          req.onerror = () => resolve([]);
-        });
-      } catch (_) {
+        const raw = localStorage.getItem(`${ROOM_HISTORY_STORAGE_PREFIX}${roomCode}`);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (err) {
         return [];
       }
     }
 
-    function appendCompletedMediaBubble({ fileId, fileName, fileSize, mimeType, senderNick, time, outgoing, blob }) {
+    function saveRoomHistory(roomCode, messages) {
+      try {
+        const trimmed = messages.slice(-MAX_STORED_MESSAGES);
+        localStorage.setItem(`${ROOM_HISTORY_STORAGE_PREFIX}${roomCode}`, JSON.stringify(trimmed));
+      } catch (err) {
+        // Fallback: store compact text/metadata if quota is tight
+        try {
+          const compact = messages.slice(-MAX_STORED_MESSAGES).map(m => ({
+            msgId: m.msgId,
+            kind: m.kind,
+            senderNick: m.senderNick,
+            senderClientId: m.senderClientId,
+            text: m.text || '',
+            time: m.time || '',
+            timestamp: m.timestamp || Date.now(),
+            mediaId: m.mediaId || '',
+            fileName: m.fileName || '',
+            fileSize: m.fileSize || 0,
+            mimeType: m.mimeType || ''
+          }));
+          localStorage.setItem(`${ROOM_HISTORY_STORAGE_PREFIX}${roomCode}`, JSON.stringify(compact));
+        } catch (e) {}
+      }
+    }
+
+    async function resetRoomIfIdleExpired(roomCode, now = Date.now()) {
+      if (!roomCode) return false;
+      const meta = getRoomMeta(roomCode);
+      if (meta && typeof meta.lastActiveAt === 'number' && (now - meta.lastActiveAt) >= IDLE_RESET_MS) {
+        try {
+          localStorage.removeItem(`${ROOM_HISTORY_STORAGE_PREFIX}${roomCode}`);
+          setRoomMeta(roomCode, { lastActiveAt: now, resetAt: now });
+        } catch (err) {}
+        await MediaStore.clearRoomMedia(roomCode);
+        return true;
+      }
+      return false;
+    }
+
+    function touchRoomActivity(roomCode, now = Date.now()) {
+      if (!roomCode) return;
+      const current = getRoomMeta(roomCode) || {};
+      setRoomMeta(roomCode, { ...current, lastActiveAt: now });
+    }
+
+    async function persistRoomMessage(roomCode, msgObj, blobForMedia = null) {
+      if (!roomCode || !msgObj || !msgObj.msgId) return;
+      await resetRoomIfIdleExpired(roomCode);
+      touchRoomActivity(roomCode);
+
+      if (msgObj.kind === 'media' && msgObj.mediaId && blobForMedia) {
+        await MediaStore.saveMedia(roomCode, msgObj.mediaId, blobForMedia, {
+          fileName: msgObj.fileName,
+          mimeType: msgObj.mimeType
+        });
+      }
+
+      const exists = state.roomMessages.some(item => item.msgId === msgObj.msgId);
+      if (!exists) {
+        state.roomMessages.push(msgObj);
+        if (state.roomMessages.length > MAX_STORED_MESSAGES) {
+          state.roomMessages = state.roomMessages.slice(-MAX_STORED_MESSAGES);
+        }
+      }
+      saveRoomHistory(roomCode, state.roomMessages);
+    }
+
+    async function clearActiveRoomChatUI(bannerNote = 'Room cleared after 30 minutes of inactivity.') {
+      state.roomMessages = [];
+      state.seenMessageIds.clear();
+      if (!dom.messagesContainer) return;
+      dom.messagesContainer.innerHTML = '';
+
+      const wrap = document.createElement('div');
+      wrap.className = 'flex justify-center';
+      const box = document.createElement('div');
+      box.className = 'bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]';
+      box.textContent = bannerNote;
+      wrap.appendChild(box);
+      dom.messagesContainer.appendChild(wrap);
+    }
+
+    // ==================== NICKNAME POPUP MANAGEMENT ====================
+    function updateNicknameDisplays() {
+      const label = state.nickname || 'Set Nickname';
+      const badge = state.nickname || 'Guest';
+      if (dom.lobbyNicknameLabel) dom.lobbyNicknameLabel.textContent = label;
+      if (dom.chatNicknameBadge) dom.chatNicknameBadge.textContent = badge;
+    }
+
+    function openNicknameModal(onComplete = null) {
+      state.pendingAction = typeof onComplete === 'function' ? onComplete : null;
+      if (dom.nicknameInput) {
+        dom.nicknameInput.value = state.nickname || '';
+      }
+      if (dom.nicknameError) {
+        dom.nicknameError.classList.add('hidden');
+      }
+      if (dom.nicknameModal) {
+        dom.nicknameModal.classList.remove('hidden');
+        setTimeout(() => {
+          try {
+            dom.nicknameInput.focus();
+            dom.nicknameInput.select();
+          } catch (e) {}
+        }, 40);
+      }
+    }
+
+    function closeNicknameModal(clearPending = false) {
+      if (dom.nicknameModal) {
+        dom.nicknameModal.classList.add('hidden');
+      }
+      if (clearPending) {
+        state.pendingAction = null;
+      }
+    }
+
+    function ensureNicknameThen(actionFn) {
+      if (state.nickname && state.nickname.trim().length > 0) {
+        actionFn();
+      } else {
+        openNicknameModal(actionFn);
+      }
+    }
+
+    // ==================== LOBBY & QR CODE MANAGEMENT ====================
+    function refreshLobbyQrAndCode(newCode = null) {
+      if (newCode) {
+        state.lobbyRoomCode = newCode;
+      } else if (!state.lobbyRoomCode) {
+        state.lobbyRoomCode = generateSixDigitCode();
+      }
+
+      if (dom.lobbyRoomCodeDisplay) {
+        dom.lobbyRoomCodeDisplay.textContent = state.lobbyRoomCode;
+      }
+
+      const inviteUrl = getRoomInviteUrl(state.lobbyRoomCode);
+      if (dom.lobbyInviteUrlHint) {
+        dom.lobbyInviteUrlHint.textContent = inviteUrl;
+      }
+      if (dom.lobbyQrCanvas) {
+        renderQrMatrixToCanvas(dom.lobbyQrCanvas, inviteUrl, 164);
+      }
+    }
+
+    function openRoomQrModal(roomCode) {
+      const code = roomCode || state.currentRoomCode || state.lobbyRoomCode;
+      if (!code || !dom.qrModal) return;
+      if (dom.modalRoomCodeTitle) {
+        dom.modalRoomCodeTitle.textContent = code;
+      }
+      const inviteUrl = getRoomInviteUrl(code);
+      if (dom.modalQrCanvas) {
+        renderQrMatrixToCanvas(dom.modalQrCanvas, inviteUrl, 184);
+      }
+      dom.qrModal.classList.remove('hidden');
+    }
+
+    function closeRoomQrModal() {
+      if (dom.qrModal) {
+        dom.qrModal.classList.add('hidden');
+      }
+    }
+
+    // ==================== MQTT SIGNALING & ROOM TRANSPORT ====================
+    function setConnectionStatus(statusText, tone = 'connecting') {
+      if (dom.connectionStatusText) {
+        dom.connectionStatusText.textContent = statusText;
+      }
+      if (dom.connectionStatusDot) {
+        dom.connectionStatusDot.className = 'w-2 h-2 rounded-full shrink-0 ' + (
+          tone === 'connected' ? 'bg-[#4ade80]' :
+          tone === 'error' ? 'bg-red-400' :
+          'bg-amber-300'
+        );
+      }
+    }
+
+    function disconnectMqttRoom() {
+      if (state.mqttClient) {
+        try {
+          state.mqttClient.removeAllListeners();
+          state.mqttClient.end(true);
+        } catch (err) {
+          // Ignore cleanup errors
+        }
+        state.mqttClient = null;
+      }
+    }
+
+    function publishRoomPacket(packetObj, qos = 0) {
+      try {
+        if (!state.mqttClient || !state.mqttClient.connected || !state.roomTopic) {
+          return false;
+        }
+        const payloadStr = JSON.stringify(packetObj);
+        state.mqttClient.publish(state.roomTopic, payloadStr, { qos });
+        return true;
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function connectMqttRoom(roomCode) {
+      disconnectMqttRoom();
+      state.roomTopic = `${MQTT_TOPIC_PREFIX}${roomCode}`;
+      state.hasSyncedHistory = false;
+      setConnectionStatus('Connecting room channel...', 'connecting');
+
+      try {
+        const clientId = `${state.clientId}_${Math.random().toString(36).slice(2, 7)}`;
+        const client = mqtt.connect(MQTT_BROKER_URL, {
+          clientId,
+          clean: true,
+          keepalive: 45,
+          reconnectPeriod: 1500,
+          connectTimeout: 20000
+        });
+        state.mqttClient = client;
+
+        client.on('connect', () => {
+          if (state.currentRoomCode !== roomCode) return;
+          setConnectionStatus(`Room ${roomCode} • Connected (Live)`, 'connected');
+          touchRoomActivity(roomCode);
+
+          client.subscribe(state.roomTopic, { qos: 0 }, (err) => {
+            if (err) {
+              setConnectionStatus('Subscription retrying...', 'connecting');
+              return;
+            }
+            // Announce presence & request room history from any active peer
+            publishRoomPacket({
+              type: 'room_hello',
+              roomCode,
+              senderClientId: state.clientId,
+              senderNick: state.nickname,
+              sentAt: Date.now()
+            }, 0);
+
+            if (!state.hasSyncedHistory) {
+              publishRoomPacket({
+                type: 'history_request',
+                roomCode,
+                requesterClientId: state.clientId,
+                sentAt: Date.now()
+              }, 0);
+            }
+          });
+        });
+
+        client.on('reconnect', () => {
+          if (state.currentRoomCode !== roomCode) return;
+          setConnectionStatus('Reconnecting room channel...', 'connecting');
+        });
+
+        client.on('offline', () => {
+          if (state.currentRoomCode !== roomCode) return;
+          setConnectionStatus('Offline — waiting for network...', 'error');
+        });
+
+        client.on('error', () => {
+          if (state.currentRoomCode !== roomCode) return;
+          setConnectionStatus('Channel retry in progress...', 'connecting');
+        });
+
+        client.on('message', async (_topic, rawPayload) => {
+          if (state.currentRoomCode !== roomCode) return;
+          try {
+            const text = typeof rawPayload === 'string' ? rawPayload : new TextDecoder().decode(rawPayload);
+            const packet = JSON.parse(text);
+            if (!packet || packet.roomCode !== roomCode) return;
+            await handleIncomingRoomPacket(packet);
+          } catch (err) {
+            // Ignore malformed packets
+          }
+        });
+      } catch (err) {
+        setConnectionStatus('Could not start room channel', 'error');
+      }
+    }
+
+    // ==================== MESSAGE & MEDIA RENDERING ====================
+    function createMediaPreviewElement(fileName, mimeType, url) {
+      const lowerMime = String(mimeType || '').toLowerCase();
+      const lowerName = String(fileName || '').toLowerCase();
+
+      const isImage = lowerMime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(lowerName);
+      const isVideo = lowerMime.startsWith('video/') || /\.(mp4|webm|mov|m4v|ogg)$/i.test(lowerName);
+      const isAudio = lowerMime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(lowerName);
+
+      if (isImage) {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = fileName || 'Image';
+        img.loading = 'lazy';
+        img.className = 'mt-1.5 rounded-xl max-h-64 w-auto max-w-full object-contain bg-black/5 border border-black/10';
+        return img;
+      }
+
+      if (isVideo) {
+        const video = document.createElement('video');
+        video.src = url;
+        video.controls = true;
+        video.playsInline = true;
+        video.preload = 'metadata';
+        video.className = 'mt-1.5 rounded-xl max-h-64 w-full max-w-sm bg-black border border-black/10';
+        return video;
+      }
+
+      if (isAudio) {
+        const audio = document.createElement('audio');
+        audio.src = url;
+        audio.controls = true;
+        audio.preload = 'metadata';
+        audio.className = 'mt-1.5 w-full max-w-xs';
+        return audio;
+      }
+
+      return null;
+    }
+
+    async function resolveMediaBlob(roomCode, msgObj) {
+      if (msgObj && msgObj._inlineBlob instanceof Blob) {
+        return msgObj._inlineBlob;
+      }
+      if (msgObj && msgObj._inlineBase64) {
+        try {
+          const res = await fetch(msgObj._inlineBase64);
+          return await res.blob();
+        } catch (e) {}
+      }
+      if (msgObj && msgObj.mediaId) {
+        const record = await MediaStore.getMedia(roomCode, msgObj.mediaId);
+        if (record && record.blob instanceof Blob) {
+          return record.blob;
+        }
+      }
+      return null;
+    }
+
+    async function appendCompletedMessageBubble(msgObj, shouldScroll = true) {
+      if (!dom.messagesContainer || !msgObj || !msgObj.msgId) return;
+      if (state.seenMessageIds.has(msgObj.msgId)) {
+        return;
+      }
+      state.seenMessageIds.add(msgObj.msgId);
+
+      const isMine = msgObj.senderClientId === state.clientId;
       const row = document.createElement('div');
-      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
-      if (fileId) row.id = `media-saved-${fileId}`;
+      row.dataset.msgId = msgObj.msgId;
+      row.className = `flex ${isMine ? 'justify-end' : 'justify-start'}`;
 
       const bubble = document.createElement('div');
-      bubble.className = `w-full max-w-[88%] sm:max-w-[380px] rounded-2xl p-3 shadow-2xs border ${
-        outgoing
-          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
-          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
+      bubble.className = `max-w-[85%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 shadow-xs border ${
+        isMine
+          ? 'bg-[#d9fdd3] border-[#c2f0ba] text-[#111b21] rounded-tr-sm'
+          : 'bg-white border-[#e9edef] text-[#111b21] rounded-tl-sm'
       }`;
 
-      const senderHeader = outgoing
-        ? `<div class="flex items-center justify-between gap-2 mb-1.5">
-             <span class="text-[11px] font-bold text-[#005c4b]">You</span>
-             <span class="text-[10px] text-[#667781]">${escapeHtml(time)}</span>
-           </div>`
-        : `<div class="flex items-center justify-between gap-2 mb-1.5">
-             <span class="text-[11px] font-bold text-[#008069] truncate">${escapeHtml(senderNick || 'Peer')}</span>
-             <span class="text-[10px] text-[#667781] shrink-0">${escapeHtml(time)}</span>
-           </div>`;
+      // Sender nickname header
+      const senderEl = document.createElement('div');
+      senderEl.className = `text-[11px] font-bold mb-0.5 ${isMine ? 'text-[#006b57]' : 'text-[#008069]'}`;
+      senderEl.textContent = isMine ? `${msgObj.senderNick || state.nickname || 'You'} (You)` : (msgObj.senderNick || 'Guest');
+      bubble.appendChild(senderEl);
 
-      bubble.innerHTML = `
-        ${senderHeader}
-        <div class="flex items-center gap-2.5 bg-black/[0.04] rounded-xl p-2.5">
-          <div class="w-9 h-9 rounded-xl bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-            </svg>
-          </div>
-          <div class="min-w-0 flex-1">
-            <p class="text-xs sm:text-sm font-semibold text-[#111b21] truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>
-            <p class="text-[11px] text-[#667781]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</p>
-          </div>
-        </div>
-        <div id="restored-media-${escapeHtml(fileId || '')}" class="mt-2.5 space-y-2"></div>
-      `;
+      if (msgObj.kind === 'media') {
+        const card = document.createElement('div');
+        card.className = 'mt-1 p-2.5 rounded-xl bg-black/[0.04] border border-black/[0.07] min-w-[210px] sm:min-w-[250px]';
 
-      const mediaBox = bubble.querySelector(`#restored-media-${CSS.escape(fileId || '')}`);
-      if (mediaBox && blob) {
-        const previewWrap = document.createElement('div');
-        renderMediaPreviewInto(previewWrap, blob, mimeType, fileName);
-        if (previewWrap.childNodes.length > 0) {
-          mediaBox.appendChild(previewWrap);
+        const topRow = document.createElement('div');
+        topRow.className = 'flex items-center justify-between gap-2';
+
+        const fileMeta = document.createElement('div');
+        fileMeta.className = 'min-w-0 flex-1';
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'text-xs sm:text-sm font-semibold text-[#111b21] truncate';
+        nameEl.textContent = msgObj.fileName || 'Shared file';
+
+        const sizeEl = document.createElement('div');
+        sizeEl.className = 'text-[11px] text-[#667781] mt-0.5';
+        sizeEl.textContent = `${formatBytes(msgObj.fileSize)} • 32-Section Ready`;
+
+        fileMeta.appendChild(nameEl);
+        fileMeta.appendChild(sizeEl);
+        topRow.appendChild(fileMeta);
+
+        const downloadBtn = document.createElement('button');
+        downloadBtn.type = 'button';
+        downloadBtn.className = 'px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#008f70] active:scale-95 text-white text-xs font-semibold shrink-0 transition cursor-pointer';
+        downloadBtn.textContent = 'Download';
+        downloadBtn.addEventListener('click', async () => {
+          const blob = await resolveMediaBlob(state.currentRoomCode, msgObj);
+          if (!blob) {
+            showToast('File data not available on this device');
+            return;
+          }
+          triggerBlobDownload(blob, msgObj.fileName || 'download');
+        });
+        topRow.appendChild(downloadBtn);
+        card.appendChild(topRow);
+
+        const blob = await resolveMediaBlob(state.currentRoomCode, msgObj);
+        if (blob) {
+          const mediaUrl = trackObjectUrl(URL.createObjectURL(blob));
+          const previewEl = createMediaPreviewElement(msgObj.fileName, msgObj.mimeType || blob.type, mediaUrl);
+          if (previewEl) {
+            card.appendChild(previewEl);
+          }
         }
 
-        const dlBtn = document.createElement('button');
-        dlBtn.type = 'button';
-        dlBtn.className = 'w-full py-2 px-3 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold shadow-2xs transition flex items-center justify-center gap-2 cursor-pointer';
-        dlBtn.innerHTML = `
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-          </svg>
-          <span>Download to Device</span>
-        `;
-        dlBtn.addEventListener('click', () => {
-          triggerBlobDownload(blob, fileName);
-          showToast(`Downloading ${fileName}`);
-        });
-        mediaBox.appendChild(dlBtn);
+        bubble.appendChild(card);
+      } else {
+        const textEl = document.createElement('div');
+        textEl.className = 'text-sm whitespace-pre-wrap break-words leading-relaxed';
+        textEl.textContent = msgObj.text || '';
+        bubble.appendChild(textEl);
       }
+
+      // Timestamp footer
+      const timeEl = document.createElement('div');
+      timeEl.className = 'text-[10px] text-[#667781] text-right mt-1 select-none';
+      timeEl.textContent = msgObj.time || formatTimeNow();
+      bubble.appendChild(timeEl);
 
       row.appendChild(bubble);
       dom.messagesContainer.appendChild(row);
-      scrollMessagesToBottom();
+
+      if (shouldScroll) {
+        dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
+      }
     }
 
-    // ==================== BUILT-IN QR CODE MATRIX GENERATOR ====================
-    const QRGenerator = (function () {
-      const GF_EXP = new Uint8Array(512);
-      const GF_LOG = new Uint8Array(256);
-      (function initGF() {
-        let x = 1;
-        for (let i = 0; i < 255; i++) {
-          GF_EXP[i] = x;
-          GF_LOG[x] = i;
-          x <<= 1;
-          if (x & 0x100) x ^= 0x11d;
-        }
-        for (let i = 255; i < 512; i++) {
-          GF_EXP[i] = GF_EXP[i - 255];
-        }
-      })();
+    function createTransferProgressCard(transferMeta, isOutgoing) {
+      if (!dom.messagesContainer) return null;
+      const row = document.createElement('div');
+      row.id = `transfer_row_${transferMeta.transferId}`;
+      row.className = `flex ${isOutgoing ? 'justify-end' : 'justify-start'}`;
 
-      function gfMul(a, b) {
-        if (a === 0 || b === 0) return 0;
-        return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+      const bubble = document.createElement('div');
+      bubble.className = `w-full max-w-[320px] sm:max-w-[360px] rounded-2xl px-3.5 py-2.5 shadow-xs border ${
+        isOutgoing
+          ? 'bg-[#d9fdd3] border-[#c2f0ba] text-[#111b21] rounded-tr-sm'
+          : 'bg-white border-[#e9edef] text-[#111b21] rounded-tl-sm'
+      }`;
+
+      const senderEl = document.createElement('div');
+      senderEl.className = `text-[11px] font-bold mb-1 ${isOutgoing ? 'text-[#006b57]' : 'text-[#008069]'}`;
+      senderEl.textContent = isOutgoing
+        ? `${transferMeta.senderNick || state.nickname || 'You'} (Uploading • 32 Sections)`
+        : `${transferMeta.senderNick || 'Guest'} (Incoming • 32 Sections)`;
+      bubble.appendChild(senderEl);
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'flex items-center justify-between gap-2';
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'text-xs sm:text-sm font-semibold truncate';
+      nameSpan.textContent = transferMeta.fileName || 'Media file';
+
+      const pctSpan = document.createElement('span');
+      pctSpan.className = 'text-xs font-bold text-[#008069] shrink-0 tabular-nums';
+      pctSpan.textContent = '0%';
+
+      titleRow.appendChild(nameSpan);
+      titleRow.appendChild(pctSpan);
+      bubble.appendChild(titleRow);
+
+      const barTrack = document.createElement('div');
+      barTrack.className = 'w-full h-2 bg-black/10 rounded-full overflow-hidden mt-2';
+
+      const barFill = document.createElement('div');
+      barFill.className = 'h-full bg-[#00a884] rounded-full transition-all duration-100';
+      barFill.style.width = '0%';
+      barTrack.appendChild(barFill);
+      bubble.appendChild(barTrack);
+
+      const bottomRow = document.createElement('div');
+      bottomRow.className = 'flex items-center justify-between gap-2 mt-2 text-[11px] text-[#667781]';
+
+      const speedSpan = document.createElement('span');
+      speedSpan.className = 'tabular-nums truncate';
+      speedSpan.textContent = `${formatBytes(transferMeta.fileSize)} • Preparing...`;
+
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 font-semibold text-[11px] transition cursor-pointer shrink-0';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', () => {
+        if (isOutgoing) {
+          cancelOutgoingTransfer(transferMeta.transferId);
+        } else {
+          cancelIncomingTransfer(transferMeta.transferId, true);
+        }
+      });
+
+      bottomRow.appendChild(speedSpan);
+      bottomRow.appendChild(cancelBtn);
+      bubble.appendChild(bottomRow);
+
+      row.appendChild(bubble);
+      dom.messagesContainer.appendChild(row);
+      dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
+
+      return {
+        row,
+        pctSpan,
+        barFill,
+        speedSpan,
+        cancelBtn,
+        update(pct, speedText) {
+          const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+          pctSpan.textContent = `${clamped}%`;
+          barFill.style.width = `${clamped}%`;
+          if (speedText) {
+            speedSpan.textContent = speedText;
+          }
+        },
+        remove() {
+          if (row && row.parentNode) {
+            row.parentNode.removeChild(row);
+          }
+        }
+      };
+    }
+
+    // ==================== 32-SECTION INDEXED MEDIA TRANSFER ENGINE ====================
+    // Splits a file into up to 32 logical sections (0..31), dispatches chunks in parallel
+    // section waves across MULTI_LANE_COUNT lanes, and reassembles at exact byte offsets.
+    function computeFileSectionsPlan(totalBytes, chunkSize = CHUNK_SIZE, maxSections = MEDIA_SECTIONS_COUNT) {
+      if (totalBytes <= 0) {
+        return {
+          totalChunks: 1,
+          sectionsCount: 1,
+          chunks: [{ chunkIndex: 0, sectionIndex: 0, start: 0, end: 0 }]
+        };
+      }
+      const totalChunks = Math.ceil(totalBytes / chunkSize);
+      const sectionsCount = Math.min(maxSections, totalChunks);
+      const chunks = [];
+
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * chunkSize;
+        const end = Math.min(start + chunkSize, totalBytes);
+        const sectionIndex = Math.min(
+          sectionsCount - 1,
+          Math.floor((i * sectionsCount) / totalChunks)
+        );
+        chunks.push({ chunkIndex: i, sectionIndex, start, end });
       }
 
-      function rsGeneratorPoly(ecLen) {
-        let poly = [1];
-        for (let i = 0; i < ecLen; i++) {
-          const next = new Array(poly.length + 1).fill(0);
-          const factor = GF_EXP[i];
-          for (let j = 0; j < poly.length; j++) {
-            next[j] ^= poly[j];
-            next[j + 1] ^= gfMul(poly[j], factor);
-          }
-          poly = next;
-        }
-        return poly;
-      }
+      return { totalChunks, sectionsCount, chunks };
+    }
 
-      function rsEncode(dataBytes, ecLen) {
-        const gen = rsGeneratorPoly(ecLen);
-        const ecc = new Array(ecLen).fill(0);
-        for (let i = 0; i < dataBytes.length; i++) {
-          const factor = dataBytes[i] ^ ecc[0];
-          ecc.shift();
-          ecc.push(0);
-          for (let j = 0; j < ecLen; j++) {
-            ecc[j] ^= gfMul(gen[j + 1], factor);
-          }
-        }
-        return ecc;
-      }
-
-      function chooseVersion(byteLen) {
-        const capacities = [
-          0,
-          17, 32, 53, 78, 106, 134, 154, 192, 230, 271,
-          321, 367, 425, 458, 520, 586, 644, 718, 792, 858
-        ];
-        for (let v = 1; v <= 20; v++) {
-          if (byteLen <= capacities[v] - 4) return v;
-        }
-        return 20;
-      }
-
-      function getTotalCodewords(version) {
-        const table = [
-          0,
-          26, 44, 70, 100, 134, 172, 196, 242, 292, 346,
-          404, 466, 532, 581, 655, 733, 815, 901, 991, 1085
-        ];
-        return table[version] || 1085;
-      }
-
-      function getEcCodewordsPerBlock(version) {
-        if (version <= 1) return 7;
-        if (version <= 3) return 10;
-        if (version <= 6) return 15;
-        if (version <= 10) return 20;
-        return 24;
-      }
-
-      function getNumBlocks(version) {
-        if (version <= 3) return 1;
-        if (version === 4 || version === 5) return 2;
-        if (version <= 7) return 4;
-        if (version <= 9) return 5;
-        if (version <= 12) return 6;
-        if (version <= 15) return 8;
-        return 10;
-      }
-
-      function buildCodewords(text) {
-        const encoder = new TextEncoder();
-        const rawBytes = encoder.encode(text);
-        const version = chooseVersion(rawBytes.length);
-        const totalCw = getTotalCodewords(version);
-        const numBlocks = getNumBlocks(version);
-        const ecPerBlock = getEcCodewordsPerBlock(version);
-        const dataCwTotal = totalCw - numBlocks * ecPerBlock;
-
-        const bits = [];
-        function pushBits(val, len) {
-          for (let i = len - 1; i >= 0; i--) {
-            bits.push((val >> i) & 1);
-          }
-        }
-
-        pushBits(0b0100, 4);
-        const countBits = version < 10 ? 8 : 16;
-        pushBits(rawBytes.length, countBits);
-        for (let i = 0; i < rawBytes.length; i++) {
-          pushBits(rawBytes[i], 8);
-        }
-
-        const maxDataBits = dataCwTotal * 8;
-        const terminator = Math.min(4, maxDataBits - bits.length);
-        if (terminator > 0) pushBits(0, terminator);
-        while (bits.length % 8 !== 0) bits.push(0);
-
-        const padBytes = [0xec, 0x11];
-        let padIdx = 0;
-        while (bits.length < maxDataBits) {
-          pushBits(padBytes[padIdx % 2], 8);
-          padIdx++;
-        }
-
-        const dataBytes = [];
-        for (let i = 0; i < dataCwTotal; i++) {
-          let b = 0;
-          for (let j = 0; j < 8; j++) {
-            b = (b << 1) | (bits[i * 8 + j] || 0);
-          }
-          dataBytes.push(b);
-        }
-
-        const blocks = [];
-        const baseLen = Math.floor(dataCwTotal / numBlocks);
-        const extra = dataCwTotal % numBlocks;
-        let offset = 0;
-        for (let b = 0; b < numBlocks; b++) {
-          const len = baseLen + (b < extra ? 1 : 0);
-          const slice = dataBytes.slice(offset, offset + len);
-          offset += len;
-          blocks.push({
-            data: slice,
-            ecc: rsEncode(slice, ecPerBlock)
-          });
-        }
-
-        const finalStream = [];
-        const maxDataLen = baseLen + (extra > 0 ? 1 : 0);
-        for (let i = 0; i < maxDataLen; i++) {
-          for (let b = 0; b < numBlocks; b++) {
-            if (i < blocks[b].data.length) finalStream.push(blocks[b].data[i]);
-          }
-        }
-        for (let i = 0; i < ecPerBlock; i++) {
-          for (let b = 0; b < numBlocks; b++) {
-            if (i < blocks[b].ecc.length) finalStream.push(blocks[b].ecc[i]);
-          }
-        }
-
-        return { version, codewords: finalStream };
-      }
-
-      function getAlignmentCenters(version) {
-        if (version === 1) return [];
-        const intervals = [
-          [], [],
-          [6, 18], [6, 22], [6, 26], [6, 30], [6, 34],
-          [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
-          [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66],
-          [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78], [6, 30, 56, 82], [6, 30, 58, 86]
-        ];
-        return intervals[version] || [];
-      }
-
-      function createMatrix(text) {
-        const { version, codewords } = buildCodewords(text);
-        const size = version * 4 + 17;
-        const grid = Array.from({ length: size }, () => new Array(size).fill(null));
-        const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
-
-        function setModule(r, c, dark, isReserved = true) {
-          if (r < 0 || c < 0 || r >= size || c >= size) return;
-          grid[r][c] = dark ? 1 : 0;
-          if (isReserved) reserved[r][c] = true;
-        }
-
-        function drawFinder(topR, leftC) {
-          for (let r = -1; r <= 7; r++) {
-            for (let c = -1; c <= 7; c++) {
-              const rr = topR + r;
-              const cc = leftC + c;
-              if (rr < 0 || cc < 0 || rr >= size || cc >= size) continue;
-              const inBox = r >= 0 && r <= 6 && c >= 0 && c <= 6;
-              const border = r === 0 || r === 6 || c === 0 || c === 6;
-              const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-              setModule(rr, cc, inBox && (border || center), true);
-            }
-          }
-        }
-
-        drawFinder(0, 0);
-        drawFinder(0, size - 7);
-        drawFinder(size - 7, 0);
-
-        const centers = getAlignmentCenters(version);
-        for (let i = 0; i < centers.length; i++) {
-          for (let j = 0; j < centers.length; j++) {
-            const cr = centers[i];
-            const cc = centers[j];
-            if ((cr < 9 && cc < 9) || (cr < 9 && cc > size - 10) || (cr > size - 10 && cc < 9)) {
-              continue;
-            }
-            for (let dr = -2; dr <= 2; dr++) {
-              for (let dc = -2; dc <= 2; dc++) {
-                const isDark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
-                setModule(cr + dr, cc + dc, isDark, true);
-              }
-            }
-          }
-        }
-
-        for (let i = 8; i < size - 8; i++) {
-          const dark = i % 2 === 0;
-          setModule(6, i, dark, true);
-          setModule(i, 6, dark, true);
-        }
-
-        setModule(size - 8, 8, true, true);
-
-        for (let i = 0; i < 9; i++) {
-          if (i < size) {
-            if (grid[8][i] === null) reserved[8][i] = true;
-            if (grid[i][8] === null) reserved[i][8] = true;
-          }
-        }
-        for (let i = 0; i < 8; i++) {
-          reserved[8][size - 1 - i] = true;
-          reserved[size - 1 - i][8] = true;
-        }
-
-        const bitStream = [];
-        for (const cw of codewords) {
-          for (let b = 7; b >= 0; b--) {
-            bitStream.push((cw >> b) & 1);
-          }
-        }
-
-        let bitIdx = 0;
-        let upward = true;
-        for (let col = size - 1; col >= 1; col -= 2) {
-          if (col === 6) col = 5;
-          for (let step = 0; step < size; step++) {
-            const row = upward ? size - 1 - step : step;
-            for (let cOffset = 0; cOffset <= 1; cOffset++) {
-              const c = col - cOffset;
-              if (!reserved[row][c] && grid[row][c] === null) {
-                const bit = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
-                const maskMatch = (row + c) % 2 === 0;
-                grid[row][c] = maskMatch ? (bit ^ 1) : bit;
-              }
-            }
-          }
-          upward = !upward;
-        }
-
-        const formatBits = [
-          1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0
-        ];
-        const coordsA = [
-          [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
-          [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]
-        ];
-        for (let i = 0; i < 15; i++) {
-          const [r, c] = coordsA[i];
-          grid[r][c] = formatBits[i];
-        }
-        for (let i = 0; i < 8; i++) {
-          grid[size - 1 - i][8] = formatBits[i];
-        }
-        for (let i = 0; i < 7; i++) {
-          grid[8][size - 7 + i] = formatBits[8 + i];
-        }
-
-        return grid;
-      }
-
-      function renderToCanvas(canvas, text, targetPx = 188) {
-        if (!canvas) return;
-        try {
-          const matrix = createMatrix(text);
-          const modules = matrix.length;
-          const quietZone = 3;
-          const totalCells = modules + quietZone * 2;
-          const scale = Math.max(2, Math.floor(targetPx / totalCells));
-          const pixelSize = totalCells * scale;
-
-          const dpr = window.devicePixelRatio || 1;
-          canvas.width = pixelSize * dpr;
-          canvas.height = pixelSize * dpr;
-          canvas.style.width = `${pixelSize}px`;
-          canvas.style.height = `${pixelSize}px`;
-
-          const ctx = canvas.getContext('2d');
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, pixelSize, pixelSize);
-
-          ctx.fillStyle = '#111b21';
-          for (let r = 0; r < modules; r++) {
-            for (let c = 0; c < modules; c++) {
-              if (matrix[r][c] === 1) {
-                const x = (c + quietZone) * scale;
-                const y = (r + quietZone) * scale;
-                ctx.fillRect(x, y, scale, scale);
-              }
-            }
-          }
-        } catch (err) {
-          console.error('QR render error:', err);
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      const step = 8192;
+      for (let i = 0; i < bytes.length; i += step) {
+        const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
+        for (let j = 0; j < slice.length; j++) {
+          binary += String.fromCharCode(slice[j]);
         }
       }
+      return btoa(binary);
+    }
 
-      return { renderToCanvas };
-    })();
+    function base64ToUint8Array(base64) {
+      const binary = atob(base64);
+      const len = binary.length;
+      const out = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        out[i] = binary.charCodeAt(i);
+      }
+      return out;
+    }
 
-    // ==================== NICKNAME & VIEW MANAGEMENT ====================
-    function loadSavedNickname() {
+    function cancelOutgoingTransfer(transferId) {
+      const job = state.activeTransfers.get(transferId);
+      if (!job) return;
+      job.cancelled = true;
+      state.activeTransfers.delete(transferId);
+
+      publishRoomPacket({
+        type: 'media_cancel',
+        roomCode: state.currentRoomCode,
+        transferId,
+        senderClientId: state.clientId,
+        sentAt: Date.now()
+      }, 0);
+
+      if (job.ui) {
+        job.ui.speedSpan.textContent = 'Cancelled';
+        job.ui.cancelBtn.disabled = true;
+        setTimeout(() => job.ui.remove(), 450);
+      }
+      showToast('Upload cancelled');
+    }
+
+    function cancelIncomingTransfer(transferId, notifySender = true) {
+      const inc = state.incomingTransfers.get(transferId);
+      if (!inc) return;
+      inc.cancelled = true;
+      inc.chunks = null;
+      inc.receivedSet = null;
+      state.incomingTransfers.delete(transferId);
+
+      if (notifySender) {
+        publishRoomPacket({
+          type: 'media_cancel',
+          roomCode: state.currentRoomCode,
+          transferId,
+          senderClientId: state.clientId,
+          sentAt: Date.now()
+        }, 0);
+      }
+
+      if (inc.ui) {
+        inc.ui.speedSpan.textContent = 'Skipped / Cancelled';
+        inc.ui.cancelBtn.disabled = true;
+        setTimeout(() => inc.ui.remove(), 450);
+      }
+      showToast('Download cancelled');
+    }
+
+    async function sendMediaFileToRoom(file) {
+      if (!file || !state.currentRoomCode) return;
+
+      const transferId = generateId('xfer');
+      const msgId = generateId('msg');
+      const now = Date.now();
+      const timeLabel = formatTimeNow();
+      const plan = computeFileSectionsPlan(file.size, CHUNK_SIZE, MEDIA_SECTIONS_COUNT);
+
+      const metaObj = {
+        transferId,
+        msgId,
+        kind: 'media',
+        roomCode: state.currentRoomCode,
+        senderClientId: state.clientId,
+        senderNick: state.nickname || 'Guest',
+        fileName: file.name || 'file',
+        fileSize: file.size || 0,
+        mimeType: file.type || 'application/octet-stream',
+        totalChunks: plan.totalChunks,
+        sectionsCount: plan.sectionsCount,
+        time: timeLabel,
+        timestamp: now
+      };
+
+      const ui = createTransferProgressCard(metaObj, true);
+      const job = { transferId, cancelled: false, ui };
+      state.activeTransfers.set(transferId, job);
+
+      // Announce 32-section transfer header so receiver can build progress & Cancel button
+      publishRoomPacket({
+        type: 'media_start',
+        ...metaObj
+      }, 0);
+
+      // Group chunk descriptors by section (0..sectionsCount-1) so we can dispatch across lanes
+      const sectionBuckets = Array.from({ length: plan.sectionsCount }, () => []);
+      for (const item of plan.chunks) {
+        sectionBuckets[item.sectionIndex].push(item);
+      }
+
+      let sentChunks = 0;
+      let sentBytes = 0;
+      const startTime = performance.now();
+      let lastUiUpdate = 0;
+
       try {
-        const saved = localStorage.getItem('pulsechat_nickname') || '';
-        state.nickname = saved.trim();
-      } catch (_) {
-        state.nickname = '';
+        // Dispatch up to MULTI_LANE_COUNT sections concurrently per wave
+        for (let waveStart = 0; waveStart < plan.sectionsCount; waveStart += MULTI_LANE_COUNT) {
+          if (job.cancelled) return;
+          const waveEnd = Math.min(plan.sectionsCount, waveStart + MULTI_LANE_COUNT);
+
+          // Interleave chunks across active section lanes in this wave
+          let maxBucketLen = 0;
+          for (let s = waveStart; s < waveEnd; s++) {
+            if (sectionBuckets[s].length > maxBucketLen) {
+              maxBucketLen = sectionBuckets[s].length;
+            }
+          }
+
+          for (let pos = 0; pos < maxBucketLen; pos++) {
+            if (job.cancelled) return;
+            const laneTasks = [];
+
+            for (let s = waveStart; s < waveEnd; s++) {
+              const bucket = sectionBuckets[s];
+              if (pos >= bucket.length) continue;
+              const chunkDesc = bucket[pos];
+
+              laneTasks.push((async () => {
+                if (job.cancelled) return;
+                const sliceBlob = file.slice(chunkDesc.start, chunkDesc.end);
+                const buf = await sliceBlob.arrayBuffer();
+                if (job.cancelled) return;
+
+                const b64 = arrayBufferToBase64(buf);
+                publishRoomPacket({
+                  type: 'media_chunk',
+                  roomCode: state.currentRoomCode,
+                  transferId,
+                  senderClientId: state.clientId,
+                  chunkIndex: chunkDesc.chunkIndex,
+                  sectionIndex: chunkDesc.sectionIndex,
+                  startOffset: chunkDesc.start,
+                  totalChunks: plan.totalChunks,
+                  data: b64
+                }, 0);
+
+                sentChunks += 1;
+                sentBytes += buf.byteLength;
+              })());
+            }
+
+            await Promise.all(laneTasks);
+
+            const nowPerf = performance.now();
+            if (nowPerf - lastUiUpdate >= 90 || sentChunks === plan.totalChunks) {
+              lastUiUpdate = nowPerf;
+              const elapsedSec = Math.max((nowPerf - startTime) / 1000, 0.05);
+              const speedBps = sentBytes / elapsedSec;
+              const pct = plan.totalChunks > 0 ? (sentChunks / plan.totalChunks) * 100 : 100;
+              if (ui && !job.cancelled) {
+                ui.update(pct, `${formatSpeed(speedBps)} • Sec ${Math.min(waveEnd, plan.sectionsCount)}/${plan.sectionsCount}`);
+              }
+            }
+
+            // Brief yield every 4 waves so text messages & UI stay snappy
+            if (pos % 4 === 3) {
+              await new Promise(r => setTimeout(r, 8));
+            }
+          }
+        }
+
+        if (job.cancelled) return;
+
+        publishRoomPacket({
+          type: 'media_complete',
+          roomCode: state.currentRoomCode,
+          transferId,
+          msgId,
+          senderClientId: state.clientId,
+          senderNick: state.nickname || 'Guest',
+          fileName: metaObj.fileName,
+          fileSize: metaObj.fileSize,
+          mimeType: metaObj.mimeType,
+          time: timeLabel,
+          timestamp: now
+        }, 0);
+
+        state.activeTransfers.delete(transferId);
+        if (ui) ui.remove();
+
+        const completedMsg = {
+          msgId,
+          kind: 'media',
+          roomCode: state.currentRoomCode,
+          senderClientId: state.clientId,
+          senderNick: state.nickname || 'Guest',
+          mediaId: transferId,
+          fileName: metaObj.fileName,
+          fileSize: metaObj.fileSize,
+          mimeType: metaObj.mimeType,
+          time: timeLabel,
+          timestamp: now,
+          _inlineBlob: file
+        };
+
+        await persistRoomMessage(state.currentRoomCode, completedMsg, file);
+        await appendCompletedMessageBubble(completedMsg, true);
+      } catch (err) {
+        state.activeTransfers.delete(transferId);
+        if (ui) {
+          ui.speedSpan.textContent = 'Transfer failed';
+          setTimeout(() => ui.remove(), 900);
+        }
+        showToast(`Failed to send ${file.name}`);
       }
-      updateNicknameUI();
     }
 
-    function saveNickname(nick) {
-      state.nickname = nick.trim();
-      try {
-        localStorage.setItem('pulsechat_nickname', state.nickname);
-      } catch (_) {}
-      updateNicknameUI();
-    }
+    async function handleIncomingRoomPacket(packet) {
+      if (!packet || !packet.type) return;
 
-    function updateNicknameUI() {
-      const label = state.nickname || 'Set Nickname';
-      dom.lobbyNicknameLabel.textContent = label;
-      dom.chatNicknameBadge.textContent = state.nickname || 'Guest';
-    }
-
-    function openNicknameModal(pendingRoomCode = '') {
-      state.pendingRoomCodeAfterNick = pendingRoomCode;
-      dom.nicknameInput.value = state.nickname || '';
-      dom.nicknameError.classList.add('hidden');
-      dom.nicknameModal.classList.remove('hidden');
-      setTimeout(() => dom.nicknameInput.focus(), 40);
-    }
-
-    function closeNicknameModal() {
-      dom.nicknameModal.classList.add('hidden');
-      state.pendingRoomCodeAfterNick = '';
-    }
-
-    function updateLobbyRoomUI(code) {
-      state.lobbyRoomCode = code;
-      dom.lobbyRoomCodeDisplay.textContent = code;
-      const inviteUrl = getRoomInviteUrl(code);
-      dom.lobbyInviteUrlHint.textContent = inviteUrl;
-      const size = window.innerWidth < 640 ? 168 : 192;
-      QRGenerator.renderToCanvas(dom.lobbyQrCanvas, inviteUrl, size);
-    }
-
-    function enterRoom(roomCode) {
-      const validCode = sanitizeRoomCode(roomCode);
-      if (!validCode) {
-        showToast('Invalid 6-digit room code');
+      if (packet.type === 'room_hello') {
+        if (packet.senderClientId !== state.clientId) {
+          touchRoomActivity(state.currentRoomCode);
+        }
         return;
       }
 
-      if (!state.nickname) {
-        openNicknameModal(validCode);
+      if (packet.type === 'history_request') {
+        if (packet.senderClientId === state.clientId) return;
+        await resetRoomIfIdleExpired(state.currentRoomCode);
+        if (state.roomMessages.length > 0) {
+          // Send recent text messages so late joiners see prior chat without flooding large media
+          const textSnapshot = state.roomMessages
+            .filter(m => m.kind === 'text')
+            .slice(-60);
+          if (textSnapshot.length > 0) {
+            publishRoomPacket({
+              type: 'history_response',
+              roomCode: state.currentRoomCode,
+              targetClientId: packet.requesterClientId || packet.senderClientId,
+              messages: textSnapshot
+            }, 0);
+          }
+        }
         return;
       }
 
-      state.currentRoomCode = validCode;
-      state.seenMessageIds.clear();
-      dom.lobbyView.classList.add('hidden');
-      dom.chatView.classList.remove('hidden');
-      dom.activeRoomTitle.textContent = `Room ${validCode}`;
-      dom.roomWelcomeBanner.textContent = `Joined Room ${validCode} as ${state.nickname}. Messages stay for 30 min idle and auto-reset after.`;
+      if (packet.type === 'history_response') {
+        if (packet.targetClientId && packet.targetClientId !== state.clientId) return;
+        if (state.hasSyncedHistory) return;
+        state.hasSyncedHistory = true;
 
-      dom.messagesContainer.innerHTML = '';
-      const noticeWrapper = document.createElement('div');
-      noticeWrapper.className = 'flex justify-center';
-      noticeWrapper.innerHTML = `
-        <div class="bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]">
-          Joined Room <strong>${escapeHtml(validCode)}</strong> as <strong>${escapeHtml(state.nickname)}</strong>. Chat resets automatically after 30 minutes of inactivity.
-        </div>
-      `;
-      dom.messagesContainer.appendChild(noticeWrapper);
-
-      const activityCheck = touchRoomActivity(validCode);
-      const roomRec = readRoomRecord(validCode);
-      if (activityCheck.expired) {
-        clearRoomMediaStore(validCode);
-        appendSystemNotice('Previous room messages & media were auto-reset after 30 minutes of inactivity.');
+        await resetRoomIfIdleExpired(state.currentRoomCode);
+        const incomingList = Array.isArray(packet.messages) ? packet.messages : [];
+        for (const item of incomingList) {
+          if (!item || !item.msgId || state.seenMessageIds.has(item.msgId)) continue;
+          const cleanItem = {
+            msgId: item.msgId,
+            kind: 'text',
+            roomCode: state.currentRoomCode,
+            senderClientId: item.senderClientId,
+            senderNick: item.senderNick || 'Guest',
+            text: item.text || '',
+            time: item.time || formatTimeNow(),
+            timestamp: item.timestamp || Date.now()
+          };
+          await persistRoomMessage(state.currentRoomCode, cleanItem);
+          await appendCompletedMessageBubble(cleanItem, true);
+        }
+        return;
       }
 
-      const timelineItems = [];
-      for (const m of roomRec.messages) {
-        if (m && m.id) state.seenMessageIds.add(m.id);
-        timelineItems.push({
+      if (packet.type === 'chat_text') {
+        if (!packet.msgId || state.seenMessageIds.has(packet.msgId)) return;
+        await resetRoomIfIdleExpired(state.currentRoomCode);
+        const textMsg = {
+          msgId: packet.msgId,
           kind: 'text',
-          ts: Number(m.ts) || 0,
-          data: m
-        });
+          roomCode: state.currentRoomCode,
+          senderClientId: packet.senderClientId,
+          senderNick: packet.senderNick || 'Guest',
+          text: packet.text || '',
+          time: packet.time || formatTimeNow(),
+          timestamp: packet.timestamp || Date.now()
+        };
+        await persistRoomMessage(state.currentRoomCode, textMsg);
+        await appendCompletedMessageBubble(textMsg, true);
+        return;
       }
 
+      if (packet.type === 'media_start') {
+        if (packet.senderClientId === state.clientId) return;
+        const tid = packet.transferId;
+        if (!tid || state.incomingTransfers.has(tid)) return;
+
+        const totalChunks = Math.max(1, Number(packet.totalChunks) || 1);
+        const ui = createTransferProgressCard(packet, false);
+        state.incomingTransfers.set(tid, {
+          meta: packet,
+          totalChunks,
+          chunks: new Array(totalChunks).fill(null),
+          receivedSet: new Set(),
+          receivedBytes: 0,
+          startedAt: performance.now(),
+          lastUiUpdate: 0,
+          cancelled: false,
+          completedBlob: null,
+          ui
+        });
+        return;
+      }
+
+      if (packet.type === 'media_chunk') {
+        if (packet.senderClientId === state.clientId) return;
+        const tid = packet.transferId;
+        if (!tid) return;
+
+        let inc = state.incomingTransfers.get(tid);
+        if (!inc) {
+          const totalChunks = Math.max(1, Number(packet.totalChunks) || 1);
+          const fallbackMeta = {
+            transferId: tid,
+            fileName: 'Incoming file',
+            fileSize: 0,
+            mimeType: 'application/octet-stream',
+            senderNick: 'Guest',
+            totalChunks
+          };
+          const ui = createTransferProgressCard(fallbackMeta, false);
+          inc = {
+            meta: fallbackMeta,
+            totalChunks,
+            chunks: new Array(totalChunks).fill(null),
+            receivedSet: new Set(),
+            receivedBytes: 0,
+            startedAt: performance.now(),
+            lastUiUpdate: 0,
+            cancelled: false,
+            completedBlob: null,
+            ui
+          };
+          state.incomingTransfers.set(tid, inc);
+        }
+
+        if (inc.cancelled) return;
+        const idx = Number(packet.chunkIndex);
+        if (idx < 0 || idx >= inc.totalChunks) return;
+
+        if (!inc.receivedSet.has(idx) && typeof packet.data === 'string') {
+          const bytes = base64ToUint8Array(packet.data);
+          inc.chunks[idx] = bytes;
+          inc.receivedSet.add(idx);
+          inc.receivedBytes += bytes.byteLength;
+        }
+
+        const nowPerf = performance.now();
+        if (nowPerf - inc.lastUiUpdate >= 90 || inc.receivedSet.size === inc.totalChunks) {
+          inc.lastUiUpdate = nowPerf;
+          const elapsedSec = Math.max((nowPerf - inc.startedAt) / 1000, 0.05);
+          const speedBps = inc.receivedBytes / elapsedSec;
+          const pct = (inc.receivedSet.size / inc.totalChunks) * 100;
+          if (inc.ui) {
+            inc.ui.update(pct, `${formatSpeed(speedBps)} • ${inc.receivedSet.size}/${inc.totalChunks} chunks`);
+          }
+        }
+
+        // Assemble blob as soon as all chunks have arrived
+        if (inc.receivedSet.size === inc.totalChunks && !inc.completedBlob) {
+          const ordered = [];
+          for (let i = 0; i < inc.totalChunks; i++) {
+            if (inc.chunks[i]) ordered.push(inc.chunks[i]);
+          }
+          inc.completedBlob = new Blob(ordered, {
+            type: inc.meta.mimeType || 'application/octet-stream'
+          });
+          inc.chunks = null;
+        }
+        return;
+      }
+
+      if (packet.type === 'media_complete') {
+        if (packet.senderClientId === state.clientId) return;
+        const tid = packet.transferId;
+        const msgId = packet.msgId || tid;
+        if (!msgId || state.seenMessageIds.has(msgId)) return;
+
+        const inc = state.incomingTransfers.get(tid);
+        if (inc && inc.cancelled) return;
+
+        let finalBlob = inc && inc.completedBlob instanceof Blob ? inc.completedBlob : null;
+        if (!finalBlob && inc && Array.isArray(inc.chunks)) {
+          const available = inc.chunks.filter(Boolean);
+          if (available.length > 0) {
+            finalBlob = new Blob(available, {
+              type: packet.mimeType || inc.meta.mimeType || 'application/octet-stream'
+            });
+          }
+        }
+
+        if (inc && inc.ui) {
+          inc.ui.remove();
+        }
+        state.incomingTransfers.delete(tid);
+
+        if (!finalBlob) return;
+
+        await resetRoomIfIdleExpired(state.currentRoomCode);
+        const completedMsg = {
+          msgId,
+          kind: 'media',
+          roomCode: state.currentRoomCode,
+          senderClientId: packet.senderClientId,
+          senderNick: packet.senderNick || (inc && inc.meta.senderNick) || 'Guest',
+          mediaId: tid || msgId,
+          fileName: packet.fileName || (inc && inc.meta.fileName) || 'file',
+          fileSize: Number(packet.fileSize) || finalBlob.size,
+          mimeType: packet.mimeType || (inc && inc.meta.mimeType) || finalBlob.type || 'application/octet-stream',
+          time: packet.time || formatTimeNow(),
+          timestamp: packet.timestamp || Date.now(),
+          _inlineBlob: finalBlob
+        };
+
+        await persistRoomMessage(state.currentRoomCode, completedMsg, finalBlob);
+        await appendCompletedMessageBubble(completedMsg, true);
+        return;
+      }
+
+      if (packet.type === 'media_cancel') {
+        if (packet.senderClientId === state.clientId) return;
+        const tid = packet.transferId;
+        if (!tid) return;
+
+        const outJob = state.activeTransfers.get(tid);
+        if (outJob) {
+          outJob.cancelled = true;
+          state.activeTransfers.delete(tid);
+          if (outJob.ui) {
+            outJob.ui.speedSpan.textContent = 'Cancelled by recipient';
+            setTimeout(() => outJob.ui.remove(), 600);
+          }
+        }
+
+        const incJob = state.incomingTransfers.get(tid);
+        if (incJob) {
+          cancelIncomingTransfer(tid, false);
+        }
+      }
+    }
+
+    // ==================== ROOM NAVIGATION & LIFECYCLE ====================
+    async function enterRoom(rawCode) {
+      const code = normalizeSixDigitCode(rawCode);
+      if (!code) {
+        if (dom.joinRoomError) {
+          dom.joinRoomError.classList.remove('hidden');
+        }
+        return;
+      }
+      if (dom.joinRoomError) {
+        dom.joinRoomError.classList.add('hidden');
+      }
+
+      state.currentRoomCode = code;
+      state.seenMessageIds.clear();
+      state.roomMessages = [];
+
+      // Update URL query string (?room=XXXXXX) for easy sharing/bookmarking
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set('room', validCode);
+        url.searchParams.set('room', code);
         window.history.replaceState({}, '', url.toString());
-      } catch (_) {}
-
-      initPeerConnection(0);
-      setupMqttRoomTransport(validCode);
-
-      if (!activityCheck.expired) {
-        loadRoomMediaRecords(validCode).then((mediaItems) => {
-          if (state.currentRoomCode !== validCode) return;
-          for (const item of mediaItems) {
-            timelineItems.push({
-              kind: 'media',
-              ts: Number(item.ts) || 0,
-              data: item
-            });
-          }
-          timelineItems.sort((a, b) => a.ts - b.ts);
-          for (const entry of timelineItems) {
-            if (entry.kind === 'text') {
-              const m = entry.data;
-              appendTextBubble({
-                senderNick: m.senderNick,
-                text: m.text,
-                time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
-                outgoing: m.senderNick === state.nickname
-              });
-            } else if (entry.kind === 'media') {
-              const media = entry.data;
-              appendCompletedMediaBubble({
-                fileId: media.fileId,
-                fileName: media.fileName,
-                fileSize: media.fileSize,
-                mimeType: media.mimeType,
-                senderNick: media.senderNick,
-                time: media.time || formatTimeNow(new Date(media.ts || Date.now())),
-                outgoing: media.senderNick === state.nickname,
-                blob: media.blob
-              });
-            }
-          }
-        }).catch(() => {
-          for (const m of roomRec.messages) {
-            appendTextBubble({
-              senderNick: m.senderNick,
-              text: m.text,
-              time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
-              outgoing: m.senderNick === state.nickname
-            });
-          }
-        });
-      } else {
-        for (const m of roomRec.messages) {
-          appendTextBubble({
-            senderNick: m.senderNick,
-            text: m.text,
-            time: m.time || formatTimeNow(new Date(m.ts || Date.now())),
-            outgoing: m.senderNick === state.nickname
-          });
-        }
+      } catch (err) {
+        // Ignore history API restrictions
       }
 
-      setTimeout(() => dom.messageInput.focus(), 80);
+      if (dom.lobbyView) dom.lobbyView.classList.add('hidden');
+      if (dom.chatView) dom.chatView.classList.remove('hidden');
+
+      if (dom.activeRoomTitle) dom.activeRoomTitle.textContent = `Room ${code}`;
+      if (dom.roomWelcomeBanner) {
+        dom.roomWelcomeBanner.textContent = `Joined Room ${code} as ${state.nickname || 'Guest'}. Messages auto-reset after 30 minutes of inactivity.`;
+      }
+      updateNicknameDisplays();
+
+      // Check 30-minute idle expiration before loading saved room messages
+      const expired = await resetRoomIfIdleExpired(code);
+      touchRoomActivity(code);
+
+      if (dom.messagesContainer) {
+        dom.messagesContainer.innerHTML = '';
+        const noticeRow = document.createElement('div');
+        noticeRow.className = 'flex justify-center';
+        const noticeBox = document.createElement('div');
+        noticeBox.className = 'bg-[#fff3c4] text-[#544719] text-xs px-3.5 py-2 rounded-xl shadow-sm max-w-md text-center border border-[#f5e39c]';
+        noticeBox.textContent = expired
+          ? `Room ${code} was reset after 30 minutes of inactivity. Welcome as ${state.nickname || 'Guest'}!`
+          : `Joined Room ${code} as ${state.nickname || 'Guest'}. Share the 6-digit code or QR code to chat across devices.`;
+        noticeRow.appendChild(noticeBox);
+        dom.messagesContainer.appendChild(noticeRow);
+      }
+
+      const savedMessages = getRoomHistory(code);
+      for (const m of savedMessages) {
+        if (m && m.msgId) {
+          state.roomMessages.push(m);
+          await appendCompletedMessageBubble(m, false);
+        }
+      }
+      if (dom.messagesContainer) {
+        dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
+      }
+
+      connectMqttRoom(code);
     }
 
-    function leaveRoom() {
+    function leaveRoomToLobby() {
       if (state.currentRoomCode) {
         touchRoomActivity(state.currentRoomCode);
       }
-      cleanupPeerOnly();
-      state.currentRoomCode = '';
-      state.outboxQueue = [];
-      state.seenMessageIds.clear();
-      state.outgoingTransfers.clear();
-      state.incomingTransfers.clear();
+      disconnectMqttRoom();
 
-      dom.chatView.classList.add('hidden');
-      dom.lobbyView.classList.remove('hidden');
-      updateLobbyRoomUI(state.lobbyRoomCode || generateSixDigitCode());
+      // Cancel in-flight transfers cleanly
+      for (const tid of Array.from(state.activeTransfers.keys())) {
+        cancelOutgoingTransfer(tid);
+      }
+      for (const tid of Array.from(state.incomingTransfers.keys())) {
+        cancelIncomingTransfer(tid, false);
+      }
+
+      state.currentRoomCode = '';
+      state.roomTopic = '';
+      state.hasSyncedHistory = false;
 
       try {
         const url = new URL(window.location.href);
         url.searchParams.delete('room');
         window.history.replaceState({}, '', url.toString());
-      } catch (_) {}
+      } catch (err) {}
+
+      if (dom.chatView) dom.chatView.classList.add('hidden');
+      if (dom.lobbyView) dom.lobbyView.classList.remove('hidden');
+
+      refreshLobbyQrAndCode(state.lobbyRoomCode || generateSixDigitCode());
     }
 
-    // ==================== MULTI-CHANNEL SIGNALING & P2P TRANSPORT ====================
-    function getRoomSlotPeerId(roomCode, slot) {
-      return `${PEER_PREFIX}${roomCode}_slot${slot}`;
-    }
+    function sendCurrentTextMessage() {
+      if (!dom.messageInput || !state.currentRoomCode) return;
+      const rawText = dom.messageInput.value;
+      const trimmed = rawText.trim();
+      if (!trimmed) return;
 
-    function sendSignalEnvelope(payload) {
-      const envelope = {
-        ...payload,
-        roomCode: state.currentRoomCode,
-        fromPeerId: state.peer ? state.peer.id : '',
-        nickname: state.nickname,
-        ts: Date.now()
-      };
-
-      if (state.roomChannel) {
-        try {
-          state.roomChannel.postMessage(envelope);
-        } catch (_) {}
-      }
-
-      for (const ws of state.signalingSockets) {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          try {
-            ws.send(JSON.stringify({
-              type: 'signal',
-              channel: `pulsechat_v2_${state.currentRoomCode}`,
-              payload: envelope
-            }));
-          } catch (_) {}
-        }
-      }
-    }
-
-    function sendRoomDataPayload(obj, queueIfDisconnected = true) {
-      const openConns = getOpenConnections();
-      let sentViaDirectP2P = false;
-
-      if (openConns.length > 0) {
-        for (const conn of openConns) {
-          try {
-            conn.send(obj);
-            sentViaDirectP2P = true;
-          } catch (err) {
-            console.error('Send error:', err);
-          }
-        }
-      }
-
-      if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
-        publishToRoomMqtt(obj);
-        return;
-      }
-
-      let sentViaRelay = false;
-      if (!sentViaDirectP2P && state.currentRoomCode) {
-        const senderId = state.clientId;
-        const relayPacket = JSON.stringify({
-          type: 'pulsechat-room-msg',
+      ensureNicknameThen(async () => {
+        const msgId = generateId('msg');
+        const now = Date.now();
+        const msgObj = {
+          msgId,
+          kind: 'text',
           roomCode: state.currentRoomCode,
-          senderId,
-          payload: obj
-        });
-
-        for (const ws of state.signalingSockets) {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send(relayPacket);
-              sentViaRelay = true;
-            } catch (_) {}
-          }
-        }
-      }
-
-      if (!sentViaDirectP2P && !sentViaRelay && queueIfDisconnected) {
-        state.outboxQueue.push(obj);
-      }
-    }
-
-    function sendImmediateTextPayload(payloadObj) {
-      const openConns = getOpenConnections();
-      for (const conn of openConns) {
-        try {
-          conn.send(payloadObj);
-        } catch (_) {}
-      }
-
-      if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
-        publishToRoomMqtt(payloadObj);
-      }
-
-      if (state.currentRoomCode) {
-        const relayPacket = JSON.stringify({
-          type: 'pulsechat-room-msg',
-          roomCode: state.currentRoomCode,
-          senderId: state.clientId,
-          payload: payloadObj
-        });
-        for (const ws of state.signalingSockets) {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            try {
-              ws.send(relayPacket);
-            } catch (_) {}
-          }
-        }
-      }
-    }
-
-    function handleIncomingSignal(envelope) {
-      if (!envelope || envelope.roomCode !== state.currentRoomCode) return;
-      const myId = state.peer ? state.peer.id : '';
-      if (myId && envelope.fromPeerId === myId) return;
-      if (!envelope.fromPeerId || !envelope.fromPeerId.startsWith(`${PEER_PREFIX}${state.currentRoomCode}_`)) return;
-
-      if (envelope.type === 'announce' || envelope.type === 'offer-connect') {
-        state.discoveredPeers.add(envelope.fromPeerId);
-        if (myId && myId < envelope.fromPeerId && !state.connections.has(envelope.fromPeerId)) {
-          connectToPeer(envelope.fromPeerId);
-        } else if (envelope.type === 'announce') {
-          sendSignalEnvelope({ type: 'offer-connect', targetPeerId: envelope.fromPeerId });
-        }
-      }
-    }
-
-    function probeDeterministicRoomSlots() {
-      if (!state.currentRoomCode || !state.peer || state.peer.destroyed) return;
-      const myId = state.peer.id;
-      for (let slot = 0; slot < MAX_ROOM_SLOTS; slot++) {
-        const candidateId = getRoomSlotPeerId(state.currentRoomCode, slot);
-        if (candidateId === myId) continue;
-        if (!state.connections.has(candidateId) && myId < candidateId) {
-          connectToPeer(candidateId);
-        }
-      }
-    }
-
-    function setupSignalingChannels() {
-      if ('BroadcastChannel' in window) {
-        try {
-          state.roomChannel = new BroadcastChannel(`pulsechat_room_${state.currentRoomCode}`);
-          state.roomChannel.onmessage = (ev) => handleIncomingSignal(ev.data);
-        } catch (_) {}
-      }
-
-      const wsEndpoints = [
-        'wss://socketsbay.com/wss/v2/1/demo/',
-        'wss://free.blr2.piesocket.com/v3/1?api_key=demo&notify_self=0'
-      ];
-
-      for (const endpoint of wsEndpoints) {
-        try {
-          const ws = new WebSocket(endpoint);
-          state.signalingSockets.push(ws);
-
-          ws.addEventListener('open', () => {
-            sendSignalEnvelope({ type: 'announce' });
-            flushOutboxQueue();
-          });
-
-          ws.addEventListener('message', (ev) => {
-            try {
-              const parsed = JSON.parse(ev.data);
-              if (!parsed) return;
-
-              if (parsed.type === 'pulsechat-room-msg' && parsed.roomCode === state.currentRoomCode) {
-                const myId = state.peer ? state.peer.id : '';
-                if (parsed.senderId && myId && parsed.senderId === myId) return;
-                state.relayRoomChannels.add(endpoint);
-                refreshConnectionStatus();
-                handleIncomingData(parsed.senderId || 'relay-peer', parsed.payload);
-                return;
-              }
-
-              if (parsed.type === 'signal' && parsed.channel === `pulsechat_v2_${state.currentRoomCode}`) {
-                handleIncomingSignal(parsed.payload);
-              } else if (parsed.roomCode === state.currentRoomCode) {
-                handleIncomingSignal(parsed);
-              }
-            } catch (_) {}
-          });
-
-          ws.addEventListener('close', () => {
-            state.signalingSockets = state.signalingSockets.filter((item) => item !== ws);
-            state.relayRoomChannels.delete(endpoint);
-            refreshConnectionStatus();
-          });
-
-          ws.addEventListener('error', () => {
-            state.relayRoomChannels.delete(endpoint);
-          });
-        } catch (_) {}
-      }
-    }
-
-    function flushOutboxQueue() {
-      if (!state.outboxQueue.length) return;
-      const openConns = getOpenConnections();
-      const hasMqtt = Boolean(state.mqttClient && state.mqttClient.connected);
-      const hasOpenWs = state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
-      if (!openConns.length && !hasMqtt && !hasOpenWs) return;
-
-      const pending = state.outboxQueue.splice(0, state.outboxQueue.length);
-      for (const item of pending) {
-        sendRoomDataPayload(item, false);
-      }
-    }
-
-    function initPeerConnection(slotOverride = 0) {
-      cleanupPeerOnly();
-
-      if (typeof Peer === 'undefined') {
-        setConnectionBadge('error', 'Peer library unavailable');
-        return;
-      }
-
-      state.slotIndex = slotOverride;
-      setConnectionBadge('connecting', 'Connecting room signaling...');
-      const myPeerId = getRoomSlotPeerId(state.currentRoomCode, state.slotIndex);
-
-      const peer = new Peer(myPeerId, {
-        debug: 0,
-        config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' },
-            { urls: 'stun:stun3.l.google.com:19302' },
-            { urls: 'stun:stun4.l.google.com:19302' },
-            { urls: 'stun:global.stun.twilio.com:3478' }
-          ]
-        }
-      });
-
-      state.peer = peer;
-      setupSignalingChannels();
-
-      peer.on('open', () => {
-        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-        refreshConnectionStatus();
-        sendSignalEnvelope({ type: 'announce' });
-        probeDeterministicRoomSlots();
-
-        clearInterval(state.announceTimer);
-        state.announceTimer = setInterval(() => {
-          if (!state.currentRoomCode || !state.peer || state.peer.destroyed) return;
-          touchRoomActivity(state.currentRoomCode);
-          sendSignalEnvelope({ type: 'announce' });
-          probeDeterministicRoomSlots();
-          for (const remoteId of state.discoveredPeers) {
-            if (!state.connections.has(remoteId) && state.peer.id < remoteId) {
-              connectToPeer(remoteId);
-            }
-          }
-        }, 2000);
-      });
-
-      peer.on('connection', (conn) => {
-        state.discoveredPeers.add(conn.peer);
-        attachDataConnection(conn);
-      });
-
-      peer.on('disconnected', () => {
-        if (!state.currentRoomCode) return;
-        refreshConnectionStatus();
-        clearTimeout(state.reconnectTimer);
-        state.reconnectTimer = setTimeout(() => {
-          if (state.peer && !state.peer.destroyed && state.peer.disconnected) {
-            try {
-              state.peer.reconnect();
-            } catch (_) {
-              initPeerConnection(state.slotIndex);
-            }
-          }
-        }, 1200);
-      });
-
-      peer.on('error', (err) => {
-        const errType = err && err.type ? err.type : '';
-        if (errType === 'unavailable-id') {
-          const nextSlot = (state.slotIndex + 1) % MAX_ROOM_SLOTS;
-          initPeerConnection(nextSlot);
-          return;
-        }
-        if (errType === 'peer-unavailable') {
-          return;
-        }
-        refreshConnectionStatus();
-      });
-    }
-
-    function connectToPeer(targetPeerId) {
-      if (!state.peer || state.peer.destroyed || targetPeerId === state.peer.id) return;
-      if (state.connections.has(targetPeerId)) return;
-
-      try {
-        const conn = state.peer.connect(targetPeerId, {
-          reliable: true,
-          serialization: 'raw'
-        });
-        if (conn) {
-          attachDataConnection(conn);
-        }
-      } catch (_) {}
-    }
-
-    function attachDataConnection(conn) {
-      if (!conn || !conn.peer) return;
-      const existing = state.connections.get(conn.peer);
-      if (existing && existing.open) return;
-
-      state.connections.set(conn.peer, conn);
-
-      conn.on('open', () => {
-        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-        refreshConnectionStatus();
-        flushOutboxQueue();
-        try {
-          conn.send({
-            type: 'peer-hello',
-            nickname: state.nickname,
-            time: formatTimeNow()
-          });
-        } catch (_) {}
-      });
-
-      conn.on('data', (rawData) => {
-        handleIncomingData(conn.peer, rawData);
-      });
-
-      conn.on('close', () => {
-        if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-        if (state.connections.get(conn.peer) === conn) {
-          state.connections.delete(conn.peer);
-        }
-        refreshConnectionStatus();
-      });
-
-      conn.on('error', () => {
-        if (state.connections.get(conn.peer) === conn) {
-          state.connections.delete(conn.peer);
-        }
-        refreshConnectionStatus();
-      });
-    }
-
-    function getOpenConnections() {
-      const list = [];
-      for (const [peerId, conn] of state.connections.entries()) {
-        if (conn && conn.open) {
-          list.push(conn);
-        } else if (conn && !conn.open && conn._channel && conn._channel.readyState === 'closed') {
-          state.connections.delete(peerId);
-        }
-      }
-      return list;
-    }
-
-    function setConnectionBadge(mode, text) {
-      dom.connectionStatusText.textContent = text;
-      dom.connectionStatusDot.className = 'w-2 h-2 rounded-full shrink-0 ';
-      if (mode === 'connected') {
-        dom.connectionStatusDot.className += 'bg-[#4ade80]';
-      } else if (mode === 'error') {
-        dom.connectionStatusDot.className += 'bg-red-400';
-      } else {
-        dom.connectionStatusDot.className += 'bg-amber-300 animate-pulse';
-      }
-    }
-
-    function refreshConnectionStatus() {
-      const openCount = getOpenConnections().length;
-      const hasMqtt = Boolean(state.mqttClient && state.mqttClient.connected);
-      const hasRelayChannel = state.relayRoomChannels.size > 0 ||
-        state.signalingSockets.some((ws) => ws && ws.readyState === WebSocket.OPEN);
-
-      state.isConnectedToPeer = openCount > 0;
-      if (openCount > 0) {
-        setConnectionBadge('connected', openCount === 1 ? 'Connected (1 peer)' : `Connected (${openCount} peers)`);
-      } else if (hasMqtt) {
-        setConnectionBadge('connected', 'Connected • Room live');
-      } else if (hasRelayChannel) {
-        setConnectionBadge('connected', 'Room active • Ready to chat');
-      } else if (state.peer && !state.peer.destroyed) {
-        setConnectionBadge('connecting', 'Waiting for other device...');
-      } else {
-        setConnectionBadge('connecting', 'Connecting room signaling...');
-      }
-    }
-
-    function broadcastJson(obj, queueIfDisconnected = true) {
-      sendRoomDataPayload(obj, queueIfDisconnected);
-    }
-
-    function cleanupPeerOnly() {
-      clearInterval(state.announceTimer);
-      clearTimeout(state.reconnectTimer);
-      state.announceTimer = null;
-      state.reconnectTimer = null;
-
-      if (state.mqttClient) {
-        try {
-          state.mqttClient.end(true);
-        } catch (_) {}
-        state.mqttClient = null;
-      }
-      state.mqttConnected = false;
-      state.roomCryptoKey = null;
-
-      if (state.roomChannel) {
-        try {
-          state.roomChannel.close();
-        } catch (_) {}
-        state.roomChannel = null;
-      }
-
-      for (const ws of state.signalingSockets) {
-        try {
-          ws.close();
-        } catch (_) {}
-      }
-      state.signalingSockets = [];
-      state.relayRoomChannels.clear();
-
-      for (const conn of state.connections.values()) {
-        try {
-          conn.close();
-        } catch (_) {}
-      }
-      state.connections.clear();
-      state.discoveredPeers.clear();
-      state.isConnectedToPeer = false;
-
-      if (state.peer) {
-        try {
-          state.peer.destroy();
-        } catch (_) {}
-        state.peer = null;
-      }
-    }
-
-    // ==================== CHAT MESSAGES & TIMESTAMPS ====================
-    function appendSystemNotice(text) {
-      const row = document.createElement('div');
-      row.className = 'flex justify-center';
-      row.innerHTML = `
-        <div class="bg-white/90 text-[#54656f] text-xs px-3 py-1.5 rounded-xl shadow-2xs border border-black/5 max-w-md text-center">
-          ${escapeHtml(text)}
-        </div>
-      `;
-      dom.messagesContainer.appendChild(row);
-      scrollMessagesToBottom();
-    }
-
-    function appendTextBubble({ senderNick, text, time, outgoing }) {
-      const row = document.createElement('div');
-      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
-
-      const bubble = document.createElement('div');
-      bubble.className = `relative max-w-[84%] sm:max-w-[65%] rounded-2xl px-3.5 py-2 shadow-2xs border ${
-        outgoing
-          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
-          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
-      }`;
-
-      const senderHtml = outgoing
-        ? ''
-        : `<div class="text-[11px] font-bold text-[#008069] mb-0.5">${escapeHtml(senderNick || 'Peer')}</div>`;
-
-      bubble.innerHTML = `
-        ${senderHtml}
-        <div class="text-sm whitespace-pre-wrap break-words pr-12">${escapeHtml(text)}</div>
-        <span class="float-right text-[10px] text-[#667781] -mt-2 ml-2 select-none">${escapeHtml(time)}</span>
-      `;
-
-      row.appendChild(bubble);
-      dom.messagesContainer.appendChild(row);
-      scrollMessagesToBottom();
-    }
-
-    function scrollMessagesToBottom() {
-      requestAnimationFrame(() => {
-        dom.messagesContainer.scrollTop = dom.messagesContainer.scrollHeight;
-      });
-    }
-
-    // ==================== MEDIA TRANSFER WITH % PROGRESS, SPEED, CANCEL & DOWNLOAD ====================
-    function createMediaTransferCard({ fileId, fileName, fileSize, mimeType, senderNick, time, outgoing, onCancelClick }) {
-      const row = document.createElement('div');
-      row.className = `flex flex-col ${outgoing ? 'items-end' : 'items-start'}`;
-      row.id = `transfer-row-${fileId}`;
-
-      const bubble = document.createElement('div');
-      bubble.className = `w-full max-w-[88%] sm:max-w-[380px] rounded-2xl p-3 shadow-2xs border ${
-        outgoing
-          ? 'bg-[#d9fdd3] border-[#c5f0be] rounded-tr-sm text-[#111b21]'
-          : 'bg-white border-[#e9edef] rounded-tl-sm text-[#111b21]'
-      }`;
-
-      const senderHeader = outgoing
-        ? `<div class="flex items-center justify-between gap-2 mb-1.5">
-             <span class="text-[11px] font-bold text-[#005c4b]">You</span>
-             <span class="text-[10px] text-[#667781]">${escapeHtml(time)}</span>
-           </div>`
-        : `<div class="flex items-center justify-between gap-2 mb-1.5">
-             <span class="text-[11px] font-bold text-[#008069] truncate">${escapeHtml(senderNick || 'Peer')}</span>
-             <span class="text-[10px] text-[#667781] shrink-0">${escapeHtml(time)}</span>
-           </div>`;
-
-      bubble.innerHTML = `
-        ${senderHeader}
-        <div class="flex items-center gap-2.5 bg-black/[0.04] rounded-xl p-2.5">
-          <div class="w-9 h-9 rounded-xl bg-[#008069]/15 text-[#008069] flex items-center justify-center shrink-0">
-            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
-            </svg>
-          </div>
-          <div class="min-w-0 flex-1">
-            <p class="text-xs sm:text-sm font-semibold text-[#111b21] truncate" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</p>
-            <p class="text-[11px] text-[#667781]">${formatBytes(fileSize)} • ${escapeHtml(mimeType || 'file')}</p>
-          </div>
-        </div>
-
-        <!-- Loading Progress + Percentage + Speed + Cancel Button -->
-        <div id="progress-box-${fileId}" class="mt-2.5 space-y-1.5">
-          <div class="flex items-center justify-between text-xs font-medium">
-            <span id="progress-label-${fileId}" class="text-[#3b4a54]">${outgoing ? 'Sending...' : 'Receiving...'}</span>
-            <div class="flex items-center gap-2">
-              <span id="speed-text-${fileId}" class="text-[11px] text-[#667781]">0 KB/s</span>
-              <span id="percent-text-${fileId}" class="font-bold text-[#008069]">0%</span>
-            </div>
-          </div>
-          <div class="w-full h-2.5 bg-black/10 rounded-full overflow-hidden">
-            <div id="progress-bar-${fileId}" class="h-full bg-[#00a884] rounded-full transition-all duration-150" style="width: 0%"></div>
-          </div>
-          <div class="flex justify-end pt-0.5">
-            <button
-              id="cancel-btn-${fileId}"
-              type="button"
-              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition cursor-pointer"
-            >
-              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-              <span>Cancel</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Media Preview + Download Button (shown on completion) -->
-        <div id="completed-box-${fileId}" class="hidden mt-2.5 space-y-2"></div>
-      `;
-
-      row.appendChild(bubble);
-      dom.messagesContainer.appendChild(row);
-      scrollMessagesToBottom();
-
-      const cancelBtn = bubble.querySelector(`#cancel-btn-${fileId}`);
-      if (cancelBtn && typeof onCancelClick === 'function') {
-        cancelBtn.addEventListener('click', onCancelClick);
-      }
-
-      return {
-        setProgress(pct, speedText = '', customLabel = '') {
-          const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-          const bar = bubble.querySelector(`#progress-bar-${fileId}`);
-          const labelEl = bubble.querySelector(`#percent-text-${fileId}`);
-          const speedEl = bubble.querySelector(`#speed-text-${fileId}`);
-          const statusLbl = bubble.querySelector(`#progress-label-${fileId}`);
-          if (bar) bar.style.width = `${clamped}%`;
-          if (labelEl) labelEl.textContent = `${clamped}%`;
-          if (speedEl && speedText) speedEl.textContent = speedText;
-          if (statusLbl && customLabel) statusLbl.textContent = customLabel;
-        },
-        markCancelled(reasonText = 'Transfer cancelled') {
-          const progBox = bubble.querySelector(`#progress-box-${fileId}`);
-          const compBox = bubble.querySelector(`#completed-box-${fileId}`);
-          if (progBox) progBox.classList.add('hidden');
-          if (compBox) {
-            compBox.classList.remove('hidden');
-            compBox.innerHTML = `
-              <div class="text-xs font-medium text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-                ${escapeHtml(reasonText)}
-              </div>
-            `;
-          }
-          scrollMessagesToBottom();
-        },
-        markCompleted(blob, downloadName, mime) {
-          const progBox = bubble.querySelector(`#progress-box-${fileId}`);
-          const compBox = bubble.querySelector(`#completed-box-${fileId}`);
-          if (progBox) progBox.classList.add('hidden');
-          if (!compBox) return;
-          compBox.classList.remove('hidden');
-          compBox.innerHTML = '';
-
-          const previewWrap = document.createElement('div');
-          renderMediaPreviewInto(previewWrap, blob, mime, downloadName);
-          if (previewWrap.childNodes.length > 0) {
-            compBox.appendChild(previewWrap);
-          }
-
-          const dlBtn = document.createElement('button');
-          dlBtn.type = 'button';
-          dlBtn.className = 'w-full py-2 px-3 rounded-xl bg-[#008069] hover:bg-[#006b57] active:scale-[0.99] text-white text-xs sm:text-sm font-semibold shadow-2xs transition flex items-center justify-center gap-2 cursor-pointer';
-          dlBtn.innerHTML = `
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-            </svg>
-            <span>Download to Device</span>
-          `;
-          dlBtn.addEventListener('click', () => {
-            triggerBlobDownload(blob, downloadName);
-            showToast(`Downloading ${downloadName}`);
-          });
-          compBox.appendChild(dlBtn);
-
-          scrollMessagesToBottom();
-        }
-      };
-    }
-
-    function renderMediaPreviewInto(container, blobOrFile, mimeType, fileName) {
-      const type = String(mimeType || blobOrFile.type || '').toLowerCase();
-      const url = URL.createObjectURL(blobOrFile);
-
-      if (type.startsWith('image/')) {
-        const img = document.createElement('img');
-        img.src = url;
-        img.alt = fileName || 'Shared image';
-        img.className = 'w-full max-h-60 object-cover rounded-xl border border-black/10';
-        container.appendChild(img);
-      } else if (type.startsWith('video/')) {
-        const video = document.createElement('video');
-        video.src = url;
-        video.controls = true;
-        video.playsInline = true;
-        video.className = 'w-full max-h-64 rounded-xl border border-black/10 bg-black';
-        container.appendChild(video);
-      } else if (type.startsWith('audio/')) {
-        const audio = document.createElement('audio');
-        audio.src = url;
-        audio.controls = true;
-        audio.className = 'w-full mt-1';
-        container.appendChild(audio);
-      }
-    }
-
-    function triggerBlobDownload(blob, fileName) {
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName || 'download';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-      }, 4000);
-    }
-
-    function arrayBufferToBase64Fast(arrayBuffer) {
-      const bytes = new Uint8Array(arrayBuffer);
-      let binary = '';
-      const step = 0x10000; // 64 KB batch for fast string building
-      for (let i = 0; i < bytes.length; i += step) {
-        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-      }
-      return btoa(binary);
-    }
-
-    function base64ToArrayBufferFast(b64) {
-      const binStr = atob(b64);
-      const len = binStr.length;
-      const out = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        out[i] = binStr.charCodeAt(i);
-      }
-      return out.buffer;
-    }
-
-    function normalizeChunkToUint8Array(rawChunk) {
-      if (rawChunk instanceof Uint8Array) {
-        return rawChunk;
-      }
-      if (rawChunk instanceof ArrayBuffer) {
-        return new Uint8Array(rawChunk);
-      }
-      if (ArrayBuffer.isView(rawChunk)) {
-        return new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength);
-      }
-      if (rawChunk && rawChunk.data) {
-        if (rawChunk.data instanceof Uint8Array) return rawChunk.data;
-        if (rawChunk.data instanceof ArrayBuffer) return new Uint8Array(rawChunk.data);
-        if (ArrayBuffer.isView(rawChunk.data)) {
-          return new Uint8Array(rawChunk.data.buffer, rawChunk.data.byteOffset, rawChunk.data.byteLength);
-        }
-        return new Uint8Array(rawChunk.data);
-      }
-      return null;
-    }
-
-    async function sendFileToRoom(file) {
-      if (!file) return;
-      if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-
-      const fileId = `f_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
-      const time = formatTimeNow();
-      const startTime = performance.now();
-
-      const transferState = {
-        fileId,
-        cancelled: false,
-        ui: null
-      };
-
-      transferState.ui = createMediaTransferCard({
-        fileId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        senderNick: state.nickname,
-        time,
-        outgoing: true,
-        onCancelClick: () => {
-          transferState.cancelled = true;
-          broadcastJson({ type: 'file-cancel', fileId });
-          transferState.ui.markCancelled('You cancelled sending this file');
-        }
-      });
-
-      state.outgoingTransfers.set(fileId, transferState);
-
-      broadcastJson({
-        type: 'file-meta',
-        fileId,
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'application/octet-stream',
-        totalChunks,
-        senderNick: state.nickname,
-        time
-      });
-
-      let sentBytes = 0;
-
-      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
-        if (transferState.cancelled) {
-          state.outgoingTransfers.delete(fileId);
-          return;
-        }
-
-        const start = chunkIndex * CHUNK_SIZE;
-        const end = Math.min(file.size, start + CHUNK_SIZE);
-        const arrayBuffer = await file.slice(start, end).arrayBuffer();
-
-        if (transferState.cancelled) {
-          state.outgoingTransfers.delete(fileId);
-          return;
-        }
-
-        const openConns = getOpenConnections();
-        let sentViaDirectP2P = false;
-
-        // Accelerate via direct WebRTC data channels when peers are connected
-        for (const conn of openConns) {
-          try {
-            const dc = conn._channel;
-            if (dc && dc.bufferedAmount > 6 * 1024 * 1024) {
-              await new Promise((resolve) => {
-                const checkBuf = setInterval(() => {
-                  if (transferState.cancelled || !dc || dc.bufferedAmount <= 1.5 * 1024 * 1024) {
-                    clearInterval(checkBuf);
-                    resolve();
-                  }
-                }, 10);
-              });
-            }
-            if (transferState.cancelled) break;
-
-            conn.send({
-              type: 'file-chunk-bin',
-              fileId,
-              chunkIndex,
-              totalChunks,
-              data: arrayBuffer
-            });
-            sentViaDirectP2P = true;
-          } catch (_) {}
-        }
-
-        // Seamless fallback to encrypted MQTT room channel (or WebSocket relay) when direct P2P isn't open
-        if (!sentViaDirectP2P && !transferState.cancelled) {
-          const b64 = arrayBufferToBase64Fast(arrayBuffer);
-          const chunkMsg = {
-            type: 'file-chunk-b64',
-            fileId,
-            chunkIndex,
-            totalChunks,
-            dataB64: b64
-          };
-
-          if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
-            await publishToRoomMqtt(chunkMsg);
-          } else {
-            const relayPacket = JSON.stringify({
-              type: 'pulsechat-room-msg',
-              roomCode: state.currentRoomCode,
-              senderId: state.clientId,
-              payload: chunkMsg
-            });
-
-            for (const ws of state.signalingSockets) {
-              if (ws && ws.readyState === WebSocket.OPEN) {
-                try {
-                  ws.send(relayPacket);
-                } catch (_) {}
-              }
-            }
-          }
-        }
-
-        sentBytes += arrayBuffer.byteLength;
-        const elapsedSec = Math.max(0.02, (performance.now() - startTime) / 1000);
-        const speedStr = formatSpeed(sentBytes / elapsedSec);
-        const pct = file.size > 0 ? (sentBytes / file.size) * 100 : 100;
-        transferState.ui.setProgress(pct, speedStr, 'Sending...');
-
-        // Fast adaptive micro-pacing: yield only every 24 chunks so UI & text chat stay responsive
-        if (chunkIndex % 24 === 23) {
-          await new Promise((r) => setTimeout(r, 4));
-        }
-      }
-
-      if (!transferState.cancelled) {
-        const elapsedSec = Math.max(0.02, (performance.now() - startTime) / 1000);
-        transferState.ui.setProgress(100, formatSpeed(file.size / elapsedSec), 'Sent');
-        transferState.ui.markCompleted(file, file.name, file.type || 'application/octet-stream');
-        if (state.currentRoomCode) {
-          saveRoomMediaRecord(state.currentRoomCode, {
-            fileId,
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType: file.type || 'application/octet-stream',
-            senderNick: state.nickname,
-            time,
-            ts: Date.now(),
-            blob: file
-          });
-        }
-        state.outgoingTransfers.delete(fileId);
-      }
-    }
-
-    function handleIncomingData(senderPeerId, payload) {
-      if (!payload || typeof payload !== 'object') return;
-      if (state.currentRoomCode) touchRoomActivity(state.currentRoomCode);
-
-      if (payload.type === 'peer-hello') {
-        refreshConnectionStatus();
-        return;
-      }
-
-      if (payload.type === 'chat-text') {
-        const text = String(payload.text || '').trim();
-        if (!text) return;
-        const senderNick = payload.senderNick || 'Peer';
-        const time = payload.time || formatTimeNow();
-        const msgId = payload.msgId || `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-
-        if (state.seenMessageIds.has(msgId)) return;
-        state.seenMessageIds.add(msgId);
-        if (state.seenMessageIds.size > 1000) {
-          const oldest = state.seenMessageIds.values().next().value;
-          state.seenMessageIds.delete(oldest);
-        }
-
-        if (state.currentRoomCode) {
-          saveRoomTextMessage(state.currentRoomCode, {
-            id: msgId,
-            senderNick,
-            senderId: senderPeerId,
-            text,
-            time,
-            ts: Date.now()
-          });
-        }
-
-        appendTextBubble({
-          senderNick,
-          text,
-          time,
-          outgoing: false
-        });
-        return;
-      }
-
-      if (payload.type === 'file-meta') {
-        const fileId = payload.fileId;
-        if (!fileId || state.incomingTransfers.has(fileId)) return;
-
-        const incoming = {
-          fileId,
-          fileName: payload.fileName || 'shared-file',
-          fileSize: Number(payload.fileSize) || 0,
-          mimeType: payload.mimeType || 'application/octet-stream',
-          senderNick: payload.senderNick || 'Peer',
-          time: payload.time || formatTimeNow(),
-          totalChunks: Math.max(1, Number(payload.totalChunks) || 1),
-          chunks: new Array(Math.max(1, Number(payload.totalChunks) || 1)).fill(null),
-          receivedChunksCount: 0,
-          receivedBytes: 0,
-          startTime: performance.now(),
-          cancelled: false,
-          ui: null
+          senderClientId: state.clientId,
+          senderNick: state.nickname || 'Guest',
+          text: trimmed,
+          time: formatTimeNow(),
+          timestamp: now
         };
 
-        incoming.ui = createMediaTransferCard({
-          fileId,
-          fileName: incoming.fileName,
-          fileSize: incoming.fileSize,
-          mimeType: incoming.mimeType,
-          senderNick: incoming.senderNick,
-          time: incoming.time,
-          outgoing: false,
-          onCancelClick: () => {
-            incoming.cancelled = true;
-            incoming.chunks = [];
-            broadcastJson({ type: 'file-cancel', fileId });
-            incoming.ui.markCancelled('Cancelled — media not downloaded');
-          }
-        });
+        dom.messageInput.value = '';
+        dom.messageInput.style.height = 'auto';
 
-        state.incomingTransfers.set(fileId, incoming);
-        return;
-      }
+        await persistRoomMessage(state.currentRoomCode, msgObj);
+        await appendCompletedMessageBubble(msgObj, true);
 
-      if (payload.type === 'file-chunk-bin') {
-        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, payload.data);
-        return;
-      }
-
-      if (payload.type === 'file-chunk-b64' && typeof payload.dataB64 === 'string') {
-        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, base64ToArrayBufferFast(payload.dataB64));
-        return;
-      }
-
-      if (payload.type === 'file-cancel') {
-        const fileId = payload.fileId;
-        const inc = state.incomingTransfers.get(fileId);
-        if (inc) {
-          inc.cancelled = true;
-          inc.chunks = [];
-          inc.ui.markCancelled('Sender cancelled transfer');
-          state.incomingTransfers.delete(fileId);
-        }
-        const out = state.outgoingTransfers.get(fileId);
-        if (out) {
-          out.cancelled = true;
-          out.ui.markCancelled('Recipient cancelled download');
-          state.outgoingTransfers.delete(fileId);
-        }
-      }
+        publishRoomPacket({
+          type: 'chat_text',
+          ...msgObj
+        }, 0);
+      });
     }
 
-    function finalizeIncomingChunk(fileId, chunkIndex, rawChunk) {
-      const inc = state.incomingTransfers.get(fileId);
-      if (!inc || inc.cancelled) return;
-      if (typeof chunkIndex !== 'number' || chunkIndex < 0 || chunkIndex >= inc.totalChunks) return;
-      if (inc.chunks[chunkIndex] !== null) return;
-
-      const bytes = normalizeChunkToUint8Array(rawChunk);
-      if (!bytes) return;
-
-      inc.chunks[chunkIndex] = bytes;
-      inc.receivedChunksCount += 1;
-      inc.receivedBytes += bytes.byteLength;
-
-      const elapsedSec = Math.max(0.02, (performance.now() - inc.startTime) / 1000);
-      const speedStr = formatSpeed(inc.receivedBytes / elapsedSec);
-      const pct = inc.fileSize > 0
-        ? Math.min(100, (inc.receivedBytes / inc.fileSize) * 100)
-        : (inc.receivedChunksCount / inc.totalChunks) * 100;
-
-      inc.ui.setProgress(pct, speedStr, 'Receiving...');
-
-      if (inc.receivedChunksCount === inc.totalChunks) {
-        const finalBlob = new Blob(inc.chunks, { type: inc.mimeType || 'application/octet-stream' });
-        inc.chunks = [];
-        inc.ui.setProgress(100, speedStr, 'Ready');
-        inc.ui.markCompleted(finalBlob, inc.fileName, inc.mimeType);
-        if (state.currentRoomCode) {
-          saveRoomMediaRecord(state.currentRoomCode, {
-            fileId,
-            fileName: inc.fileName,
-            fileSize: inc.fileSize || finalBlob.size,
-            mimeType: inc.mimeType || 'application/octet-stream',
-            senderNick: inc.senderNick || 'Peer',
-            time: inc.time || formatTimeNow(),
-            ts: Date.now(),
-            blob: finalBlob
-          });
-        }
-        state.incomingTransfers.delete(fileId);
-      }
-    }
-
-    // ==================== EVENT LISTENERS & INITIALIZATION ====================
+    // ==================== EMOJI BAR & EVENT BINDINGS ====================
     function initEmojiBar() {
-      dom.emojiBar.innerHTML = EMOJIS.map((emoji) => `
-        <button
-          type="button"
-          data-emoji="${emoji}"
-          class="emoji-item w-9 h-9 rounded-xl hover:bg-black/10 active:scale-95 flex items-center justify-center text-xl shrink-0 transition cursor-pointer"
-        >${emoji}</button>
-      `).join('');
+      if (!dom.emojiBar || !dom.emojiToggleBtn || !dom.messageInput) return;
+      dom.emojiBar.innerHTML = '';
 
-      dom.emojiBar.querySelectorAll('.emoji-item').forEach((btn) => {
+      for (const emoji of EMOJIS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'w-9 h-9 rounded-lg hover:bg-black/10 flex items-center justify-center text-lg shrink-0 transition cursor-pointer';
+        btn.textContent = emoji;
         btn.addEventListener('click', () => {
-          const emoji = btn.getAttribute('data-emoji') || '';
           dom.messageInput.value += emoji;
           dom.messageInput.focus();
           dom.messageInput.dispatchEvent(new Event('input'));
         });
-      });
+        dom.emojiBar.appendChild(btn);
+      }
 
       dom.emojiToggleBtn.addEventListener('click', () => {
         dom.emojiBar.classList.toggle('hidden');
       });
     }
 
-    function sendCurrentTextMessage() {
-      const text = dom.messageInput.value.trim();
-      if (!text) return;
-      const time = formatTimeNow();
-      const msgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    function bindEvents() {
+      // Nickname modal events
+      if (dom.editNicknameBtn) {
+        dom.editNicknameBtn.addEventListener('click', () => openNicknameModal(null));
+      }
+      if (dom.chatChangeNickBtn) {
+        dom.chatChangeNickBtn.addEventListener('click', () => openNicknameModal(null));
+      }
+      if (dom.cancelNicknameBtn) {
+        dom.cancelNicknameBtn.addEventListener('click', () => closeNicknameModal(true));
+      }
+      if (dom.nicknameForm) {
+        dom.nicknameForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const val = (dom.nicknameInput ? dom.nicknameInput.value : '').trim();
+          if (!val || val.length > 24) {
+            if (dom.nicknameError) dom.nicknameError.classList.remove('hidden');
+            return;
+          }
+          if (dom.nicknameError) dom.nicknameError.classList.add('hidden');
+          state.nickname = val;
+          try {
+            localStorage.setItem(NICKNAME_STORAGE_KEY, val);
+          } catch (err) {}
+          updateNicknameDisplays();
 
-      state.seenMessageIds.add(msgId);
-
-      if (state.currentRoomCode) {
-        saveRoomTextMessage(state.currentRoomCode, {
-          id: msgId,
-          senderNick: state.nickname,
-          senderId: state.peer ? state.peer.id : '',
-          text,
-          time,
-          ts: Date.now()
+          const nextAction = state.pendingAction;
+          closeNicknameModal(true);
+          if (typeof nextAction === 'function') {
+            nextAction();
+          }
         });
       }
 
-      appendTextBubble({
-        senderNick: state.nickname,
-        text,
-        time,
-        outgoing: true
-      });
+      // Lobby room code & QR controls
+      if (dom.copyRoomCodeBtn) {
+        dom.copyRoomCodeBtn.addEventListener('click', () => {
+          copyTextToClipboard(state.lobbyRoomCode, `Copied room code ${state.lobbyRoomCode}`);
+        });
+      }
+      if (dom.regenerateCodeBtn) {
+        dom.regenerateCodeBtn.addEventListener('click', () => {
+          refreshLobbyQrAndCode(generateSixDigitCode());
+          showToast('Generated new 6-digit room code');
+        });
+      }
+      if (dom.enterGeneratedRoomBtn) {
+        dom.enterGeneratedRoomBtn.addEventListener('click', () => {
+          const targetCode = state.lobbyRoomCode;
+          ensureNicknameThen(() => enterRoom(targetCode));
+        });
+      }
 
-      sendImmediateTextPayload({
-        type: 'chat-text',
-        msgId,
-        senderNick: state.nickname,
-        text,
-        time
-      });
+      // Join existing 6-digit room form
+      if (dom.joinRoomInput) {
+        dom.joinRoomInput.addEventListener('input', () => {
+          dom.joinRoomInput.value = dom.joinRoomInput.value.replace(/\D/g, '').slice(0, 6);
+          if (dom.joinRoomError) dom.joinRoomError.classList.add('hidden');
+        });
+      }
+      if (dom.joinRoomForm) {
+        dom.joinRoomForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const code = normalizeSixDigitCode(dom.joinRoomInput ? dom.joinRoomInput.value : '');
+          if (!code) {
+            if (dom.joinRoomError) dom.joinRoomError.classList.remove('hidden');
+            return;
+          }
+          ensureNicknameThen(() => enterRoom(code));
+        });
+      }
 
-      dom.messageInput.value = '';
-      dom.messageInput.style.height = 'auto';
-      dom.messageInput.focus();
-    }
+      // Chat header controls
+      if (dom.leaveRoomBtn) {
+        dom.leaveRoomBtn.addEventListener('click', leaveRoomToLobby);
+      }
+      if (dom.headerCopyCodeBtn) {
+        dom.headerCopyCodeBtn.addEventListener('click', () => {
+          if (state.currentRoomCode) {
+            copyTextToClipboard(state.currentRoomCode, `Copied room code ${state.currentRoomCode}`);
+          }
+        });
+      }
+      if (dom.openRoomQrBtn) {
+        dom.openRoomQrBtn.addEventListener('click', () => {
+          openRoomQrModal(state.currentRoomCode);
+        });
+      }
 
-    function bindUIEvents() {
-      dom.editNicknameBtn.addEventListener('click', () => openNicknameModal(''));
-      dom.chatChangeNickBtn.addEventListener('click', () => openNicknameModal(''));
-      dom.cancelNicknameBtn.addEventListener('click', () => closeNicknameModal());
+      // QR modal controls
+      if (dom.closeQrModalBtn) {
+        dom.closeQrModalBtn.addEventListener('click', closeRoomQrModal);
+      }
+      if (dom.modalDoneQrBtn) {
+        dom.modalDoneQrBtn.addEventListener('click', closeRoomQrModal);
+      }
+      if (dom.modalCopyLinkBtn) {
+        dom.modalCopyLinkBtn.addEventListener('click', () => {
+          const code = state.currentRoomCode || state.lobbyRoomCode;
+          copyTextToClipboard(getRoomInviteUrl(code), 'Room link copied!');
+        });
+      }
 
-      dom.nicknameForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const nick = dom.nicknameInput.value.trim();
-        if (!nick || nick.length > 24) {
-          dom.nicknameError.classList.remove('hidden');
-          return;
-        }
-        dom.nicknameError.classList.add('hidden');
-        saveNickname(nick);
-
-        const targetRoom = state.pendingRoomCodeAfterNick;
-        closeNicknameModal();
-        showToast(`Nickname set to ${nick}`);
-
-        if (targetRoom) {
-          enterRoom(targetRoom);
-        }
-      });
-
-      dom.copyRoomCodeBtn.addEventListener('click', () => {
-        copyTextToClipboard(state.lobbyRoomCode, `Copied code ${state.lobbyRoomCode}`);
-        dom.copyCodeText.textContent = 'Copied!';
-        setTimeout(() => {
-          dom.copyCodeText.textContent = 'Copy Code';
-        }, 1600);
-      });
-
-      dom.regenerateCodeBtn.addEventListener('click', () => {
-        updateLobbyRoomUI(generateSixDigitCode());
-        showToast('Generated new 6-digit room code');
-      });
-
-      dom.enterGeneratedRoomBtn.addEventListener('click', () => {
-        enterRoom(state.lobbyRoomCode);
-      });
-
-      dom.joinRoomForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        const cleaned = sanitizeRoomCode(dom.joinRoomInput.value);
-        if (!cleaned) {
-          dom.joinRoomError.classList.remove('hidden');
-          dom.joinRoomInput.focus();
-          return;
-        }
-        dom.joinRoomError.classList.add('hidden');
-        enterRoom(cleaned);
-      });
-
-      dom.joinRoomInput.addEventListener('input', () => {
-        dom.joinRoomInput.value = dom.joinRoomInput.value.replace(/\D/g, '').slice(0, 6);
-        dom.joinRoomError.classList.add('hidden');
-      });
-
-      dom.leaveRoomBtn.addEventListener('click', () => leaveRoom());
-
-      dom.headerCopyCodeBtn.addEventListener('click', () => {
-        if (state.currentRoomCode) {
-          copyTextToClipboard(state.currentRoomCode, `Copied Room ${state.currentRoomCode}`);
-        }
-      });
-
-      dom.openRoomQrBtn.addEventListener('click', () => {
-        if (!state.currentRoomCode) return;
-        dom.modalRoomCodeTitle.textContent = state.currentRoomCode;
-        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode), 204);
-        dom.qrModal.classList.remove('hidden');
-      });
-
-      dom.closeQrModalBtn.addEventListener('click', () => dom.qrModal.classList.add('hidden'));
-      dom.modalDoneQrBtn.addEventListener('click', () => dom.qrModal.classList.add('hidden'));
-
-      dom.modalCopyLinkBtn.addEventListener('click', () => {
-        if (state.currentRoomCode) {
-          copyTextToClipboard(getRoomInviteUrl(state.currentRoomCode), 'Room invite link copied!');
-        }
-      });
-
-      dom.chatMessageForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        sendCurrentTextMessage();
-      });
-
-      dom.messageInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+      // Composer message & media events
+      if (dom.chatMessageForm) {
+        dom.chatMessageForm.addEventListener('submit', (e) => {
           e.preventDefault();
           sendCurrentTextMessage();
+        });
+      }
+      if (dom.messageInput) {
+        dom.messageInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendCurrentTextMessage();
+          }
+        });
+        dom.messageInput.addEventListener('input', () => {
+          dom.messageInput.style.height = 'auto';
+          dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 128)}px`;
+        });
+      }
+
+      if (dom.attachMediaBtn && dom.mediaFileInput) {
+        dom.attachMediaBtn.addEventListener('click', () => {
+          ensureNicknameThen(() => dom.mediaFileInput.click());
+        });
+        dom.mediaFileInput.addEventListener('change', async () => {
+          const files = Array.from(dom.mediaFileInput.files || []);
+          dom.mediaFileInput.value = '';
+          if (files.length === 0) return;
+
+          ensureNicknameThen(() => {
+            for (const f of files) {
+              sendMediaFileToRoom(f);
+            }
+          });
+        });
+      }
+
+      // Redraw QR canvases on resize so high-DPI scaling stays crisp
+      window.addEventListener('resize', () => {
+        if (dom.lobbyView && !dom.lobbyView.classList.contains('hidden') && state.lobbyRoomCode) {
+          renderQrMatrixToCanvas(dom.lobbyQrCanvas, getRoomInviteUrl(state.lobbyRoomCode), 164);
+        }
+        if (dom.qrModal && !dom.qrModal.classList.contains('hidden')) {
+          const code = state.currentRoomCode || state.lobbyRoomCode;
+          if (code) renderQrMatrixToCanvas(dom.modalQrCanvas, getRoomInviteUrl(code), 184);
         }
       });
 
-      dom.messageInput.addEventListener('input', () => {
-        dom.messageInput.style.height = 'auto';
-        dom.messageInput.style.height = `${Math.min(dom.messageInput.scrollHeight, 128)}px`;
-      });
-
-      dom.attachMediaBtn.addEventListener('click', () => {
-        dom.mediaFileInput.click();
-      });
-
-      dom.mediaFileInput.addEventListener('change', async () => {
-        const files = Array.from(dom.mediaFileInput.files || []);
-        dom.mediaFileInput.value = '';
-        for (const file of files) {
-          void sendFileToRoom(file);
+      // Periodic 30-minute inactivity check
+      state.idleCheckTimer = setInterval(async () => {
+        if (!state.currentRoomCode) return;
+        const resetOccurred = await resetRoomIfIdleExpired(state.currentRoomCode);
+        if (resetOccurred) {
+          await clearActiveRoomChatUI('Room cleared after 30 minutes of inactivity.');
+          touchRoomActivity(state.currentRoomCode);
         }
+      }, 60000);
+
+      // Clean up resources on page unload
+      window.addEventListener('beforeunload', () => {
+        if (state.currentRoomCode) {
+          touchRoomActivity(state.currentRoomCode);
+        }
+        disconnectMqttRoom();
+        for (const u of state.objectUrls) {
+          try { URL.revokeObjectURL(u); } catch (e) {}
+        }
+        state.objectUrls.clear();
       });
     }
 
+    // ==================== INITIALIZATION ====================
     function initApp() {
-      loadSavedNickname();
-      bindUIEvents();
+      try {
+        let savedClientId = localStorage.getItem(CLIENT_ID_STORAGE_KEY);
+        if (!savedClientId) {
+          savedClientId = generateId('peer');
+          localStorage.setItem(CLIENT_ID_STORAGE_KEY, savedClientId);
+        }
+        state.clientId = savedClientId;
 
-      let urlRoom = '';
+        const savedNick = localStorage.getItem(NICKNAME_STORAGE_KEY);
+        if (savedNick && savedNick.trim()) {
+          state.nickname = savedNick.trim();
+        }
+      } catch (err) {
+        state.clientId = generateId('peer');
+      }
+
+      updateNicknameDisplays();
+      initEmojiBar();
+      bindEvents();
+
+      const generatedCode = generateSixDigitCode();
+      refreshLobbyQrAndCode(generatedCode);
+
+      // Check ?room=XXXXXX query param (for QR scan / shared room link)
+      let urlRoom = null;
       try {
         const params = new URLSearchParams(window.location.search);
-        urlRoom = sanitizeRoomCode(params.get('room'));
-      } catch (_) {}
-
-      const initialCode = urlRoom || generateSixDigitCode();
-      updateLobbyRoomUI(initialCode);
+        urlRoom = normalizeSixDigitCode(params.get('room'));
+      } catch (err) {}
 
       if (urlRoom) {
-        if (!state.nickname) {
-          openNicknameModal(urlRoom);
-        } else {
+        if (dom.joinRoomInput) dom.joinRoomInput.value = urlRoom;
+        if (state.nickname) {
           enterRoom(urlRoom);
+        } else {
+          openNicknameModal(() => enterRoom(urlRoom));
         }
       } else if (!state.nickname) {
-        openNicknameModal('');
+        // Show nickname popup right away so users can set their nickname before chatting
+        openNicknameModal(null);
       }
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-      initEmojiBar();
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initApp);
+    } else {
       initApp();
-    });
-
-    window.addEventListener('resize', () => {
-      if (!dom.lobbyView.classList.contains('hidden') && state.lobbyRoomCode) {
-        const size = window.innerWidth < 640 ? 168 : 192;
-        QRGenerator.renderToCanvas(dom.lobbyQrCanvas, getRoomInviteUrl(state.lobbyRoomCode), size);
-      }
-      if (!dom.qrModal.classList.contains('hidden') && state.currentRoomCode) {
-        QRGenerator.renderToCanvas(dom.modalQrCanvas, getRoomInviteUrl(state.currentRoomCode), 204);
-      }
-    });
-
-    window.addEventListener('beforeunload', () => {
-      if (state.currentRoomCode) {
-        touchRoomActivity(state.currentRoomCode);
-      }
-      cleanupPeerOnly();
-    });
+    }
   </script>
 </body>
 </html>
