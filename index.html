@@ -505,7 +505,7 @@
 
   <script>
     // ==================== CONFIGURATION & STATE ====================
-    const CHUNK_SIZE = 16384; // 16 KB chunks for reliable MQTT + P2P media streaming
+    const CHUNK_SIZE = 40960; // 40 KB chunks for high-speed walkie-talkie style media sharing
     const PEER_PREFIX = 'pulsechat_room_v2_';
     const MAX_ROOM_SLOTS = 8;
     const ROOM_IDLE_RESET_MS = 30 * 60 * 1000; // Auto-reset room chat after 30 min idle
@@ -2225,13 +2225,56 @@
 
     function triggerBlobDownload(blob, fileName) {
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName || 'downloaded-media';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName || 'download';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 4000);
+    }
+
+    function arrayBufferToBase64Fast(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = '';
+      const step = 0x10000; // 64 KB batch for fast string building
+      for (let i = 0; i < bytes.length; i += step) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      return btoa(binary);
+    }
+
+    function base64ToArrayBufferFast(b64) {
+      const binStr = atob(b64);
+      const len = binStr.length;
+      const out = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        out[i] = binStr.charCodeAt(i);
+      }
+      return out.buffer;
+    }
+
+    function normalizeChunkToUint8Array(rawChunk) {
+      if (rawChunk instanceof Uint8Array) {
+        return rawChunk;
+      }
+      if (rawChunk instanceof ArrayBuffer) {
+        return new Uint8Array(rawChunk);
+      }
+      if (ArrayBuffer.isView(rawChunk)) {
+        return new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength);
+      }
+      if (rawChunk && rawChunk.data) {
+        if (rawChunk.data instanceof Uint8Array) return rawChunk.data;
+        if (rawChunk.data instanceof ArrayBuffer) return new Uint8Array(rawChunk.data);
+        if (ArrayBuffer.isView(rawChunk.data)) {
+          return new Uint8Array(rawChunk.data.buffer, rawChunk.data.byteOffset, rawChunk.data.byteLength);
+        }
+        return new Uint8Array(rawChunk.data);
+      }
+      return null;
     }
 
     async function sendFileToRoom(file) {
@@ -2295,19 +2338,20 @@
         }
 
         const openConns = getOpenConnections();
-        let sentToAtLeastOne = false;
+        let sentViaDirectP2P = false;
 
+        // Accelerate via direct WebRTC data channels when peers are connected
         for (const conn of openConns) {
           try {
             const dc = conn._channel;
-            if (dc && dc.bufferedAmount > 4 * 1024 * 1024) {
+            if (dc && dc.bufferedAmount > 6 * 1024 * 1024) {
               await new Promise((resolve) => {
                 const checkBuf = setInterval(() => {
-                  if (transferState.cancelled || !dc || dc.bufferedAmount <= 1024 * 1024) {
+                  if (transferState.cancelled || !dc || dc.bufferedAmount <= 1.5 * 1024 * 1024) {
                     clearInterval(checkBuf);
                     resolve();
                   }
-                }, 25);
+                }, 10);
               });
             }
             if (transferState.cancelled) break;
@@ -2319,18 +2363,13 @@
               totalChunks,
               data: arrayBuffer
             });
-            sentToAtLeastOne = true;
+            sentViaDirectP2P = true;
           } catch (_) {}
         }
 
-        if (!sentToAtLeastOne && !transferState.cancelled) {
-          const bytes = new Uint8Array(arrayBuffer);
-          let binary = '';
-          const step = 0x8000;
-          for (let i = 0; i < bytes.length; i += step) {
-            binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-          }
-          const b64 = btoa(binary);
+        // Seamless fallback to encrypted MQTT room channel (or WebSocket relay) when direct P2P isn't open
+        if (!sentViaDirectP2P && !transferState.cancelled) {
+          const b64 = arrayBufferToBase64Fast(arrayBuffer);
           const chunkMsg = {
             type: 'file-chunk-b64',
             fileId,
@@ -2341,7 +2380,6 @@
 
           if (state.mqttClient && state.mqttClient.connected && state.currentRoomCode) {
             await publishToRoomMqtt(chunkMsg);
-            sentToAtLeastOne = true;
           } else {
             const relayPacket = JSON.stringify({
               type: 'pulsechat-room-msg',
@@ -2354,7 +2392,6 @@
               if (ws && ws.readyState === WebSocket.OPEN) {
                 try {
                   ws.send(relayPacket);
-                  sentToAtLeastOne = true;
                 } catch (_) {}
               }
             }
@@ -2362,18 +2399,19 @@
         }
 
         sentBytes += arrayBuffer.byteLength;
-        const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+        const elapsedSec = Math.max(0.02, (performance.now() - startTime) / 1000);
         const speedStr = formatSpeed(sentBytes / elapsedSec);
         const pct = file.size > 0 ? (sentBytes / file.size) * 100 : 100;
         transferState.ui.setProgress(pct, speedStr, 'Sending...');
 
-        if (chunkIndex % 16 === 15) {
-          await new Promise((r) => setTimeout(r, 0));
+        // Fast adaptive micro-pacing: yield only every 24 chunks so UI & text chat stay responsive
+        if (chunkIndex % 24 === 23) {
+          await new Promise((r) => setTimeout(r, 4));
         }
       }
 
       if (!transferState.cancelled) {
-        const elapsedSec = Math.max(0.05, (performance.now() - startTime) / 1000);
+        const elapsedSec = Math.max(0.02, (performance.now() - startTime) / 1000);
         transferState.ui.setProgress(100, formatSpeed(file.size / elapsedSec), 'Sent');
         transferState.ui.markCompleted(file, file.name, file.type || 'application/octet-stream');
         if (state.currentRoomCode) {
@@ -2444,6 +2482,8 @@
           fileName: payload.fileName || 'shared-file',
           fileSize: Number(payload.fileSize) || 0,
           mimeType: payload.mimeType || 'application/octet-stream',
+          senderNick: payload.senderNick || 'Peer',
+          time: payload.time || formatTimeNow(),
           totalChunks: Math.max(1, Number(payload.totalChunks) || 1),
           chunks: new Array(Math.max(1, Number(payload.totalChunks) || 1)).fill(null),
           receivedChunksCount: 0,
@@ -2458,8 +2498,8 @@
           fileName: incoming.fileName,
           fileSize: incoming.fileSize,
           mimeType: incoming.mimeType,
-          senderNick: payload.senderNick || 'Peer',
-          time: payload.time || formatTimeNow(),
+          senderNick: incoming.senderNick,
+          time: incoming.time,
           outgoing: false,
           onCancelClick: () => {
             incoming.cancelled = true;
@@ -2479,12 +2519,7 @@
       }
 
       if (payload.type === 'file-chunk-b64' && typeof payload.dataB64 === 'string') {
-        const binStr = atob(payload.dataB64);
-        const out = new Uint8Array(binStr.length);
-        for (let i = 0; i < binStr.length; i++) {
-          out[i] = binStr.charCodeAt(i);
-        }
-        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, out.buffer);
+        finalizeIncomingChunk(payload.fileId, payload.chunkIndex, base64ToArrayBufferFast(payload.dataB64));
         return;
       }
 
@@ -2512,22 +2547,14 @@
       if (typeof chunkIndex !== 'number' || chunkIndex < 0 || chunkIndex >= inc.totalChunks) return;
       if (inc.chunks[chunkIndex] !== null) return;
 
-      let buf = rawChunk;
-      if (buf instanceof ArrayBuffer) {
-        // ok
-      } else if (ArrayBuffer.isView(buf)) {
-        buf = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-      } else if (buf && buf.data) {
-        buf = buf.data instanceof ArrayBuffer ? buf.data : new Uint8Array(buf.data).buffer;
-      } else {
-        return;
-      }
+      const bytes = normalizeChunkToUint8Array(rawChunk);
+      if (!bytes) return;
 
-      inc.chunks[chunkIndex] = buf;
+      inc.chunks[chunkIndex] = bytes;
       inc.receivedChunksCount += 1;
-      inc.receivedBytes += buf.byteLength;
+      inc.receivedBytes += bytes.byteLength;
 
-      const elapsedSec = Math.max(0.05, (performance.now() - inc.startTime) / 1000);
+      const elapsedSec = Math.max(0.02, (performance.now() - inc.startTime) / 1000);
       const speedStr = formatSpeed(inc.receivedBytes / elapsedSec);
       const pct = inc.fileSize > 0
         ? Math.min(100, (inc.receivedBytes / inc.fileSize) * 100)
